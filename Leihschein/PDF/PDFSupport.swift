@@ -2,7 +2,23 @@ import PDFKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Read-only PDF preview backed by PDFKit.
+/// Read-only PDF preview backed by PDFKit. Form fields cannot be edited here, because
+/// changes would not reach the saved or printed file.
+private func readOnlyDocument(_ data: Data) -> PDFDocument? {
+    let document = PDFDocument(data: data)
+    for index in 0..<(document?.pageCount ?? 0) {
+        for annotation in document?.page(at: index)?.annotations ?? [] where annotation.fieldName != nil {
+            annotation.isReadOnly = true
+        }
+    }
+    return document
+}
+
+/// Remembers which PDF a preview shows, so it is only reloaded when the PDF changes.
+final class PDFPreviewCoordinator {
+    var shownData: Data?
+}
+
 #if os(macOS)
 struct PDFKitView: NSViewRepresentable {
     let data: Data
@@ -13,15 +29,19 @@ struct PDFKitView: NSViewRepresentable {
         view.displayMode = .singlePageContinuous
         view.displaysPageBreaks = true
         view.backgroundColor = .underPageBackgroundColor
-        view.document = PDFDocument(data: data)
+        view.document = readOnlyDocument(data)
+        context.coordinator.shownData = data
         return view
     }
 
     func updateNSView(_ view: PDFView, context: Context) {
-        if view.document?.dataRepresentation() != data {
-            view.document = PDFDocument(data: data)
+        if context.coordinator.shownData != data {
+            view.document = readOnlyDocument(data)
+            context.coordinator.shownData = data
         }
     }
+
+    func makeCoordinator() -> PDFPreviewCoordinator { PDFPreviewCoordinator() }
 }
 #else
 struct PDFKitView: UIViewRepresentable {
@@ -31,15 +51,19 @@ struct PDFKitView: UIViewRepresentable {
         let view = PDFView()
         view.autoScales = true
         view.displayMode = .singlePageContinuous
-        view.document = PDFDocument(data: data)
+        view.document = readOnlyDocument(data)
+        context.coordinator.shownData = data
         return view
     }
 
     func updateUIView(_ view: PDFView, context: Context) {
-        if view.document?.dataRepresentation() != data {
-            view.document = PDFDocument(data: data)
+        if context.coordinator.shownData != data {
+            view.document = readOnlyDocument(data)
+            context.coordinator.shownData = data
         }
     }
+
+    func makeCoordinator() -> PDFPreviewCoordinator { PDFPreviewCoordinator() }
 }
 #endif
 
@@ -69,9 +93,30 @@ enum PDFPrinter {
         printInfo.outputType = .general
         let controller = UIPrintInteractionController.shared
         controller.printInfo = printInfo
-        controller.printingItem = data
+        controller.printingItem = flattened(data)
         controller.present(animated: true)
         #endif
+    }
+
+    /// A copy with the form fields drawn into the pages. iOS prints PDFs with Core
+    /// Graphics, which leaves out form fields and with them the filled-in values.
+    static func flattened(_ data: Data) -> Data {
+        guard let document = PDFDocument(data: data), document.pageCount > 0 else { return data }
+        let output = NSMutableData()
+        guard let consumer = CGDataConsumer(data: output as CFMutableData),
+              let context = CGContext(consumer: consumer, mediaBox: nil, nil)
+        else { return data }
+
+        for index in 0..<document.pageCount {
+            guard let page = document.page(at: index) else { continue }
+            var mediaBox = page.bounds(for: .mediaBox)
+            let pageInfo = [kCGPDFContextMediaBox: Data(bytes: &mediaBox, count: MemoryLayout<CGRect>.size)]
+            context.beginPDFPage(pageInfo as CFDictionary)
+            page.draw(with: .mediaBox, to: context)
+            context.endPDFPage()
+        }
+        context.closePDF()
+        return output as Data
     }
 }
 

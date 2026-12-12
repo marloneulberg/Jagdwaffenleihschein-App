@@ -63,16 +63,37 @@ struct LoanFormRendererTests {
     }
 
     @Test(.enabled(if: TemplateFixture.isAvailable))
-    func renderedPDFIsFlatAndContainsTheValues() throws {
-        let data = try LoanFormRenderer.render(try makeForm(), templateURL: TemplateFixture.url)
+    func renderedPDFHasEditableFieldsWithTheValues() throws {
+        let form = try makeForm()
+        let data = try LoanFormRenderer.render(form, templateURL: TemplateFixture.url)
         let document = try #require(PDFDocument(data: data))
         let page = try #require(document.page(at: 0))
 
         #expect(document.pageCount == 1)
-        #expect(page.annotations.isEmpty)
+        let values = Dictionary(
+            page.annotations.compactMap { annotation in annotation.fieldName.map { ($0, annotation.widgetStringValue ?? "") } },
+            uniquingKeysWith: { first, _ in first }
+        )
+        #expect(values.count == LoanFormRenderer.Field.allCases.count)
+        for (field, value) in LoanFormRenderer.fieldValues(for: form) {
+            #expect(values[field.rawValue] == value, "Wrong value in \(field)")
+        }
+        #expect(values["Textfeld 20"] == "Für die Drückjagd am Wochenende.")
 
+        // The fields form a proper AcroForm with a default appearance string for other viewers.
+        let source = try #require(String(data: data, encoding: .isoLatin1))
+        #expect(source.contains("/AcroForm"))
+        #expect(source.contains("/DA (/Helv 8.000 Tf 0 g)"))
+    }
+
+    @Test(.enabled(if: TemplateFixture.isAvailable))
+    func flattenedCopyForPrintingContainsTheValuesAsText() throws {
+        let data = try LoanFormRenderer.render(try makeForm(), templateURL: TemplateFixture.url)
+        let page = try #require(PDFDocument(data: PDFPrinter.flattened(data))?.page(at: 0))
+
+        #expect(page.annotations.isEmpty)
         let text = try #require(page.string)
-        for expected in ["Mustermann, Max", "Schmidt, Erika", "Sauer 404", "8x57 IS", "12.12.2026", "Drückjagd"] {
+        for expected in ["Mustermann, Max", "Schmidt, Erika", "Sauer 404", "12.12.2026", "Drückjagd"] {
             #expect(text.contains(expected), "Missing \(expected)")
         }
     }
@@ -126,15 +147,36 @@ struct LoanFormRendererTests {
         form.weapon.manufacturerModel = String(repeating: "Sehr langer Herstellername ", count: 10)
         form.remarks = String(repeating: "Viel Text für die Bemerkungen. ", count: 40)
 
-        let data = try LoanFormRenderer.render(form, templateURL: TemplateFixture.url)
-        let text = try #require(PDFDocument(data: data)?.page(at: 0)?.string)
+        let url = try #require(TemplateFixture.url)
+        let page = try #require(PDFDocument(url: url)?.page(at: 0))
+        let layouts = LoanFormRenderer.fieldLayouts(on: page)
+        let values = LoanFormRenderer.fieldValues(for: form)
 
-        // Both values are shrunk and cut off instead of running over the form.
-        let occurrences = { (needle: String) in text.components(separatedBy: needle).count - 1 }
-        #expect(occurrences("Herstellername") > 0)
-        #expect(occurrences("Herstellername") < 10)
-        #expect(occurrences("Bemerkungen.") > 0)
-        #expect(occurrences("Bemerkungen.") < 40)
+        // Both values are shrunk and cut off instead of running over the form …
+        let modelLayout = try #require(layouts[.weaponManufacturerModel])
+        let model = LoanFormRenderer.textField(
+            .weaponManufacturerModel, value: values[.weaponManufacturerModel]!, layout: modelLayout
+        )
+        #expect(model.fontSize == LoanFormRenderer.minimumFontSize)
+        #expect(model.lines.count == 1)
+        #expect(model.lines[0].text.hasSuffix("…"))
+        #expect(LoanFormRenderer.width(of: model.lines[0].text, size: model.fontSize) <= model.rect.width)
+
+        let remarksLayout = try #require(layouts[.remarks])
+        let remarks = LoanFormRenderer.textField(.remarks, value: values[.remarks]!, layout: remarksLayout)
+        #expect(remarks.lines.count == 4)
+        #expect(remarks.lines.last?.text.hasSuffix("…") == true)
+        #expect(remarks.lines.allSatisfy { $0.origin.y >= 0 && $0.origin.y + remarks.fontSize <= remarks.rect.height })
+
+        // … while the fields keep the whole text.
+        #expect(model.value == form.weapon.manufacturerModel.trimmingCharacters(in: .whitespaces))
+        #expect(try LoanFormRenderer.render(form, templateURL: TemplateFixture.url).isEmpty == false)
+    }
+
+    @Test func fieldLiteralsAreEscapedAndWinAnsiEncoded() {
+        #expect(FormFieldWriter.literal("a(b)\\c") == "(a\\(b\\)\\\\c)")
+        #expect(FormFieldWriter.literal("Ä€") == "(\\304\\200)")
+        #expect(FormFieldWriter.literal("ł") == "(?)")
     }
 
     @Test func missingTemplateThrows() throws {

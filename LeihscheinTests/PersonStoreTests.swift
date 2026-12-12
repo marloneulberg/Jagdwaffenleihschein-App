@@ -39,9 +39,10 @@ struct PersonStoreTests {
 
         let form = LoanForm(weapon: weapon, lender: lender, borrower: borrower, handoverDate: .now)
         let data = try LoanFormRenderer.render(form, templateURL: TemplateFixture.url)
-        let text = try #require(PDFDocument(data: data)?.page(at: 0)?.string)
+        let page = try #require(PDFDocument(data: data)?.page(at: 0))
+        let values = page.annotations.compactMap(\.widgetStringValue)
 
-        #expect(text.contains("Becker, Jana"))
-        #expect(text.contains(GermanDate.string(from: .now)))
+        #expect(values.contains("Becker, Jana"))
+        #expect(values.contains(GermanDate.string(from: .now)))
     }
 }

@@ -66,17 +66,24 @@ opens its folder.
 | `Leihschein/App` | App entry point |
 | `Leihschein/Models` | `Person`, `Weapon` |
 | `Leihschein/Database` | SQLite wrapper, schema and migrations (`AppDatabase`), observable `PersonStore` |
-| `Leihschein/PDF` | `FormTemplate` (download, check and storage of the template), `LoanFormRenderer` (fills and flattens it), preview, printing, export |
+| `Leihschein/PDF` | `FormTemplate` (download, check and storage of the template), `LoanFormRenderer` (fills it), `FormFieldWriter` (writes the form fields), preview, printing, export |
 | `Leihschein/Views` | SwiftUI screens |
 | `Leihschein/Support` | Signature image processing, date formatting |
 | `LeihscheinTests` | Unit tests (Swift Testing) |
 
 The template is an AcroForm PDF with the fields `Textfeld 1` to `Textfeld 20`.
-`LoanFormRenderer.Field` maps them to their meaning. The renderer uses the
-field positions, but draws the values itself with Core Text at 8 pt, the size of
-the template's labels. Each value sits on the baseline of its label, and the
-values of one box share a left edge. Overlong values shrink down to 6 pt and
-are then cut off with "…". The result is a static PDF without editable fields.
+`LoanFormRenderer.Field` maps them to their meaning. The renderer draws the
+template page and the signatures with Core Graphics, then `FormFieldWriter`
+appends new text fields with the values as an incremental update (PDFKit writes
+form fields that Acrobat does not read correctly). The saved PDF can therefore
+still be edited in Preview, Acrobat or any other PDF viewer.
+
+Values are set in Helvetica at 8 pt, the size of the template's labels. Each
+value sits on the baseline of its label, and the values of one box share a left
+edge. Overlong values shrink in whole points down to 6 pt and are then cut off
+with "…" in the field's appearance; the field itself keeps the whole text.
+PDFKit ignores field appearances and lays out values itself, so the field
+rectangles are placed to make its layout match (see `LoanFormRenderer.textField`).
 
 Schema changes go into the `migrations` array in `AppDatabase`. Each entry is
 applied once and tracked via `PRAGMA user_version`.
