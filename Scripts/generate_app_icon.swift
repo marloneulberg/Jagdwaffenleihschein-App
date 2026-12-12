@@ -19,21 +19,25 @@ ctx.setShadow(offset: CGSize(width: 0, height: -10), blur: 24, color: CGColor(gr
 ctx.addPath(path); ctx.setFillColor(CGColor(red: 0.17, green: 0.37, blue: 0.27, alpha: 1)); ctx.fillPath()
 ctx.restoreGState()
 ctx.saveGState(); ctx.addPath(path); ctx.clip()
-let grad = CGGradient(colorsSpace: cs, colors: [CGColor(red: 0.24, green: 0.47, blue: 0.35, alpha: 1), CGColor(red: 0.13, green: 0.30, blue: 0.22, alpha: 1)] as CFArray, locations: [0, 1])!
+let grad = CGGradient(colorsSpace: cs, colors: [CGColor(red: 0.36, green: 0.62, blue: 0.48, alpha: 1), CGColor(red: 0.20, green: 0.43, blue: 0.32, alpha: 1)] as CFArray, locations: [0, 1])!
 ctx.drawLinearGradient(grad, start: CGPoint(x: 512, y: 924), end: CGPoint(x: 512, y: 100), options: [])
 ctx.restoreGState()
+ctx.addPath(path)
+ctx.setStrokeColor(CGColor(red: 0.08, green: 0.22, blue: 0.15, alpha: 0.55)); ctx.setLineWidth(6); ctx.strokePath()
 // paper
 let paper = CGRect(x: 312, y: 230, width: 400, height: 540)
 ctx.saveGState()
-ctx.setShadow(offset: CGSize(width: 0, height: -8), blur: 18, color: CGColor(gray: 0, alpha: 0.3))
+ctx.setShadow(offset: CGSize(width: 0, height: -14), blur: 30, color: CGColor(gray: 0, alpha: 0.45))
 ctx.addPath(CGPath(roundedRect: paper, cornerWidth: 28, cornerHeight: 28, transform: nil))
-ctx.setFillColor(CGColor(gray: 0.97, alpha: 1)); ctx.fillPath()
+ctx.setFillColor(CGColor(gray: 1, alpha: 1)); ctx.fillPath()
 ctx.restoreGState()
+ctx.addPath(CGPath(roundedRect: paper.insetBy(dx: 2, dy: 2), cornerWidth: 26, cornerHeight: 26, transform: nil))
+ctx.setStrokeColor(CGColor(gray: 0, alpha: 0.18)); ctx.setLineWidth(4); ctx.strokePath()
 // header band: inset into the paper so the sheet's white outline stays visible,
 // and darker than the background so it reads as part of the document
 let band = CGRect(x: paper.minX + 26, y: paper.maxY - 26 - 74, width: paper.width - 52, height: 74)
 ctx.addPath(CGPath(roundedRect: band, cornerWidth: 14, cornerHeight: 14, transform: nil))
-ctx.setFillColor(CGColor(red: 0.11, green: 0.27, blue: 0.19, alpha: 1)); ctx.fillPath()
+ctx.setFillColor(CGColor(red: 0.07, green: 0.20, blue: 0.13, alpha: 1)); ctx.fillPath()
 ctx.setStrokeColor(CGColor(gray: 1, alpha: 0.9)); ctx.setLineWidth(10); ctx.setLineCap(.round)
 ctx.move(to: CGPoint(x: band.minX + 26, y: band.midY)); ctx.addLine(to: CGPoint(x: band.minX + 170, y: band.midY)); ctx.strokePath()
 // form lines
