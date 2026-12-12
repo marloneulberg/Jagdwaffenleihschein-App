@@ -2,7 +2,7 @@
 
 A small SwiftUI app for creating firearm loan forms ("Leihschein") based on the
 DJV template *Musterformular zur Waffenausleihe*. The user interface is German,
-because the app is meant for German hunters. Code, comments and commits are in English.
+because the app is meant for German hunters.
 
 ## Features
 
