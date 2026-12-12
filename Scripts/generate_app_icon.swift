@@ -19,7 +19,7 @@ ctx.setShadow(offset: CGSize(width: 0, height: -10), blur: 24, color: CGColor(gr
 ctx.addPath(path); ctx.setFillColor(CGColor(red: 0.17, green: 0.37, blue: 0.27, alpha: 1)); ctx.fillPath()
 ctx.restoreGState()
 ctx.saveGState(); ctx.addPath(path); ctx.clip()
-let grad = CGGradient(colorsSpace: cs, colors: [CGColor(red: 0.36, green: 0.62, blue: 0.48, alpha: 1), CGColor(red: 0.20, green: 0.43, blue: 0.32, alpha: 1)] as CFArray, locations: [0, 1])!
+let grad = CGGradient(colorsSpace: cs, colors: [CGColor(red: 0.24, green: 0.47, blue: 0.35, alpha: 1), CGColor(red: 0.13, green: 0.30, blue: 0.22, alpha: 1)] as CFArray, locations: [0, 1])!
 ctx.drawLinearGradient(grad, start: CGPoint(x: 512, y: 924), end: CGPoint(x: 512, y: 100), options: [])
 ctx.restoreGState()
 ctx.addPath(path)
