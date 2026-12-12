@@ -83,6 +83,45 @@ struct LoanFormRendererTests {
         #expect(withSignature.count > withoutSignature.count)
     }
 
+    @Test func valuesShareTheirLabelsBaselineAndTheirBoxesLeftEdge() throws {
+        let url = try #require(LoanFormRenderer.bundledTemplateURL)
+        let page = try #require(PDFDocument(url: url)?.page(at: 0))
+        let layouts = LoanFormRenderer.fieldLayouts(on: page)
+
+        #expect(layouts.count == LoanFormRenderer.Field.allCases.count)
+
+        // Rows of one box share a left edge.
+        for fields in Dictionary(grouping: LoanFormRenderer.Field.allCases, by: \.box).values {
+            let edges = Set(fields.compactMap { layouts[$0]?.rect.minX })
+            #expect(edges.count == 1)
+        }
+
+        // Lender and borrower rows are printed on the same line.
+        let lenderBaseline = try #require(layouts[.lenderName]?.baseline)
+        let borrowerBaseline = try #require(layouts[.borrowerName]?.baseline)
+        #expect(abs(lenderBaseline - borrowerBaseline) < 0.5)
+
+        // "Art:" label sits at y 655.5–664.9, so the baseline must lie in its lower part.
+        let kindBaseline = try #require(layouts[.weaponKind]?.baseline)
+        #expect(kindBaseline > 655.5 && kindBaseline < 660)
+    }
+
+    @Test func overlongValuesStillRender() throws {
+        var form = try makeForm()
+        form.weapon.manufacturerModel = String(repeating: "Sehr langer Herstellername ", count: 10)
+        form.remarks = String(repeating: "Viel Text für die Bemerkungen. ", count: 40)
+
+        let data = try LoanFormRenderer.render(form)
+        let text = try #require(PDFDocument(data: data)?.page(at: 0)?.string)
+
+        // Both values are shrunk and cut off instead of running over the form.
+        let occurrences = { (needle: String) in text.components(separatedBy: needle).count - 1 }
+        #expect(occurrences("Herstellername") > 0)
+        #expect(occurrences("Herstellername") < 10)
+        #expect(occurrences("Bemerkungen.") > 0)
+        #expect(occurrences("Bemerkungen.") < 40)
+    }
+
     @Test func missingTemplateThrows() throws {
         #expect(throws: LoanFormRenderer.RenderError.self) {
             try LoanFormRenderer.render(try makeForm(), templateURL: nil)

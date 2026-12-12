@@ -1,16 +1,7 @@
 import CoreGraphics
+import CoreText
 import Foundation
 import PDFKit
-
-#if canImport(AppKit)
-import AppKit
-private typealias PlatformFont = NSFont
-private typealias PlatformColor = NSColor
-#else
-import UIKit
-private typealias PlatformFont = UIFont
-private typealias PlatformColor = UIColor
-#endif
 
 /// Everything needed to fill in one loan form.
 nonisolated struct LoanForm: Sendable {
@@ -51,6 +42,19 @@ nonisolated enum LoanFormRenderer {
 
         case handoverDate = "Textfeld 19"
         case remarks = "Textfeld 20"
+
+        /// Fields in the same box of the form. Their values share one left edge,
+        /// because the template's own fields start at slightly different positions.
+        var box: Int {
+            switch self {
+            case .weaponKind, .weaponManufacturerModel, .weaponCaliber, .weaponSerialNumber: 0
+            case .lenderName, .lenderStreet, .lenderPostalCodeCity: 1
+            case .borrowerName, .borrowerStreet, .borrowerPostalCodeCity: 2
+            case .lenderWBKNumber, .lenderHuntingLicenseNumber, .lenderLicenseIssuedOn, .lenderIssuingAuthority: 3
+            case .borrowerWBKNumber, .borrowerHuntingLicenseNumber, .borrowerLicenseIssuedOn, .borrowerIssuingAuthority: 4
+            case .handoverDate, .remarks: 5
+            }
+        }
     }
 
     enum RenderError: LocalizedError {
@@ -69,8 +73,15 @@ nonisolated enum LoanFormRenderer {
     static let lenderSignatureRect = CGRect(x: 62, y: 151, width: 220, height: 42)
     static let borrowerSignatureRect = CGRect(x: 314, y: 151, width: 220, height: 42)
 
-    private static let fieldFontSize: CGFloat = 10
-    private static let remarksFontSize: CGFloat = 9
+    /// Matches the template's own labels (7.7 pt), so values and labels look alike.
+    static let fontSize: CGFloat = 8
+    /// Long values are shrunk down to this size before they are cut off.
+    static let minimumFontSize: CGFloat = 6
+    private static let fontName = "Helvetica"
+    /// Horizontal inset of the text inside a field.
+    private static let textInset: CGFloat = 2
+    /// Most lines the remarks area can hold above its label line.
+    private static let maximumRemarksLines = 4
 
     static var bundledTemplateURL: URL? {
         Bundle.main.url(forResource: "Waffenausleihe_Vorlage", withExtension: "pdf")
@@ -124,7 +135,11 @@ nonisolated enum LoanFormRenderer {
     }
 
     private static func render(_ form: LoanForm, on page: PDFPage) throws -> Data {
-        fill(page, with: fieldValues(for: form))
+        let layouts = fieldLayouts(on: page)
+        // The values are drawn as plain text, so the interactive fields are not needed.
+        for annotation in page.annotations where annotation.fieldName != nil {
+            page.removeAnnotation(annotation)
+        }
 
         let output = NSMutableData()
         var mediaBox = page.bounds(for: .mediaBox)
@@ -137,9 +152,16 @@ nonisolated enum LoanFormRenderer {
         else { throw RenderError.templateUnreadable }
 
         context.beginPDFPage(nil)
-        // Drawing the page also draws the widget annotations with their new values,
-        // which flattens the form into static content.
         page.draw(with: .mediaBox, to: context)
+
+        for (field, value) in fieldValues(for: form) where !value.isEmpty {
+            guard let layout = layouts[field] else { continue }
+            if field == .remarks {
+                drawWrapped(value, in: layout, context: context)
+            } else {
+                drawSingleLine(value, in: layout, context: context)
+            }
+        }
 
         if form.includesSignatures {
             draw(signature: form.lender.signaturePNG, in: lenderSignatureRect, context: context)
@@ -168,16 +190,144 @@ nonisolated enum LoanFormRenderer {
 
     // MARK: - Private
 
-    private static func fill(_ page: PDFPage, with values: [Field: String]) {
+    /// Where a field's value goes: the field's area and the baseline of its printed label.
+    struct FieldLayout {
+        var rect: CGRect
+        var baseline: CGFloat
+    }
+
+    /// Finds each form field and the baseline of the label printed next to it, so that
+    /// values sit on the same line as "Art:", "Name, Vorname:" etc.
+    static func fieldLayouts(on page: PDFPage) -> [Field: FieldLayout] {
+        let labels = (page.selection(for: page.bounds(for: .mediaBox))?.selectionsByLine() ?? [])
+            .map { $0.bounds(for: page) }
+            .filter { !$0.isEmpty }
+
+        var layouts: [Field: FieldLayout] = [:]
         for annotation in page.annotations {
             guard let name = annotation.fieldName, let field = Field(rawValue: name) else { continue }
-            let isRemarks = field == .remarks
-            annotation.font = PlatformFont(name: "Helvetica", size: isRemarks ? remarksFontSize : fieldFontSize)
-                ?? PlatformFont.systemFont(ofSize: isRemarks ? remarksFontSize : fieldFontSize)
-            annotation.fontColor = PlatformColor.black
-            annotation.isMultiline = isRemarks
-            annotation.widgetStringValue = values[field] ?? ""
+            let rect = annotation.bounds
+            // The label is left of the field, in the same column and vertically closest.
+            let label = labels
+                .filter { $0.maxX <= rect.minX + 1 && rect.minX - $0.minX < 260 && abs($0.midY - rect.midY) < 20 }
+                .min { abs($0.midY - rect.midY) < abs($1.midY - rect.midY) }
+            let baseline = label.map { $0.minY + labelDescent(forLineHeight: $0.height) } ?? rect.minY + 3
+            layouts[field] = FieldLayout(rect: rect, baseline: baseline)
         }
+
+        // Align each box's values on the rightmost field start in that box.
+        let leftEdges = Dictionary(grouping: layouts, by: { $0.key.box })
+            .mapValues { entries in entries.map(\.value.rect.minX).max() ?? 0 }
+        for (field, layout) in layouts {
+            guard let leftEdge = leftEdges[field.box] else { continue }
+            var rect = layout.rect
+            rect.size.width = rect.maxX - leftEdge
+            rect.origin.x = leftEdge
+            layouts[field]?.rect = rect
+        }
+        return layouts
+    }
+
+    /// Distance from the bottom of a text selection to its baseline.
+    private static func labelDescent(forLineHeight height: CGFloat) -> CGFloat {
+        height * 0.21
+    }
+
+    private static func line(_ text: String, size: CGFloat) -> CTLine {
+        let attributes: [CFString: Any] = [
+            kCTFontAttributeName: CTFontCreateWithName(fontName as CFString, size, nil),
+            kCTForegroundColorAttributeName: CGColor(gray: 0, alpha: 1),
+        ]
+        let string = CFAttributedStringCreate(nil, text as CFString, attributes as CFDictionary)!
+        return CTLineCreateWithAttributedString(string)
+    }
+
+    private static func width(of line: CTLine) -> CGFloat {
+        CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+    }
+
+    private static func drawSingleLine(_ text: String, in layout: FieldLayout, context: CGContext) {
+        let available = layout.rect.width - 2 * textInset
+        var size = fontSize
+        var textLine = line(text, size: size)
+        while width(of: textLine) > available, size > minimumFontSize {
+            size -= 0.5
+            textLine = line(text, size: size)
+        }
+        if width(of: textLine) > available {
+            let ellipsis = line("…", size: size)
+            textLine = CTLineCreateTruncatedLine(textLine, Double(available), .end, ellipsis) ?? textLine
+        }
+        draw(textLine, at: CGPoint(x: layout.rect.minX + textInset, y: layout.baseline), context: context)
+    }
+
+    /// Wraps the remarks; the last line sits on the label baseline and earlier lines stack above it.
+    /// Text that does not fit even at the minimum size is cut off with "…".
+    private static func drawWrapped(_ text: String, in layout: FieldLayout, context: CGContext) {
+        let available = layout.rect.width - 2 * textInset
+        var size = fontSize
+        var lines = wrappedLines(text, size: size, width: available)
+        while lines.count > maximumRemarksLines, size > minimumFontSize {
+            size -= 0.5
+            lines = wrappedLines(text, size: size, width: available)
+        }
+
+        var visible = lines.prefix(maximumRemarksLines).map(\.line)
+        if lines.count > maximumRemarksLines {
+            // Re-flow everything from the last visible line onwards into one truncated line.
+            let remainder = line(lines[maximumRemarksLines - 1].remainder, size: size)
+            let ellipsis = line("…", size: size)
+            if let truncated = CTLineCreateTruncatedLine(remainder, Double(available), .end, ellipsis) {
+                visible[maximumRemarksLines - 1] = truncated
+            }
+        }
+
+        let leading = size * 1.25
+        for (index, textLine) in visible.enumerated() {
+            let y = layout.baseline + CGFloat(visible.count - 1 - index) * leading
+            draw(textLine, at: CGPoint(x: layout.rect.minX + textInset, y: y), context: context)
+        }
+    }
+
+    /// Breaks text into lines. `remainder` is the text from the line's start to the very end,
+    /// with paragraph breaks replaced by spaces.
+    private static func wrappedLines(_ text: String, size: CGFloat, width: CGFloat) -> [(line: CTLine, remainder: String)] {
+        let paragraphs = text.components(separatedBy: .newlines)
+        var result: [(line: CTLine, remainder: String)] = []
+
+        for (paragraphIndex, paragraph) in paragraphs.enumerated() {
+            let following = paragraphs[(paragraphIndex + 1)...].joined(separator: " ")
+            let attributes: [CFString: Any] = [
+                kCTFontAttributeName: CTFontCreateWithName(fontName as CFString, size, nil),
+                kCTForegroundColorAttributeName: CGColor(gray: 0, alpha: 1),
+            ]
+            let string = CFAttributedStringCreate(nil, paragraph as CFString, attributes as CFDictionary)!
+            let typesetter = CTTypesetterCreateWithAttributedString(string)
+            let length = CFAttributedStringGetLength(string)
+            let utf16 = paragraph as NSString
+
+            if length == 0 {
+                result.append((line("", size: size), following))
+            }
+            var start = 0
+            while start < length {
+                let count = CTTypesetterSuggestLineBreak(typesetter, start, Double(width))
+                guard count > 0 else { break }
+                let rest = utf16.substring(from: start)
+                let remainder = following.isEmpty ? rest : rest + " " + following
+                result.append((CTTypesetterCreateLine(typesetter, CFRange(location: start, length: count)), remainder))
+                start += count
+            }
+        }
+        return result
+    }
+
+    private static func draw(_ textLine: CTLine, at point: CGPoint, context: CGContext) {
+        context.saveGState()
+        context.textMatrix = .identity
+        context.textPosition = point
+        CTLineDraw(textLine, context)
+        context.restoreGState()
     }
 
     /// Draws the signature scaled to fit, left aligned and resting on the signature line.

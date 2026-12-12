@@ -85,7 +85,7 @@ struct LoanFormView: View {
                 } header: {
                     Text("Übergabe")
                 } footer: {
-                    Text("Auf dem Formular ist Platz für etwa drei Zeilen Bemerkungen.")
+                    Text("Auf dem Formular ist Platz für etwa vier Zeilen. Längerer Text wird verkleinert und notfalls gekürzt.")
                 }
 
                 Section {
