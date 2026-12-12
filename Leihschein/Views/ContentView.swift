@@ -7,6 +7,7 @@ struct ContentView: View {
     @State private var selectedPersonID: Int64?
     @State private var newPerson: EditorItem<Person>?
     @State private var personPendingDeletion: Person?
+    @State private var loanFormRequest: EditorItem<Int64?>?
     @State private var searchText = ""
 
     private var filteredPersons: [Person] {
@@ -22,19 +23,38 @@ struct ContentView: View {
             sidebar
         } detail: {
             NavigationStack {
-                if let selectedPersonID, store.person(withID: selectedPersonID) != nil {
-                    PersonDetailView(personID: selectedPersonID) { person in
-                        personPendingDeletion = person
+                Group {
+                    if let selectedPersonID, store.person(withID: selectedPersonID) != nil {
+                        PersonDetailView(personID: selectedPersonID) { person in
+                            personPendingDeletion = person
+                        }
+                        .id(selectedPersonID)
+                    } else {
+                        ContentUnavailableView(
+                            "Keine Person ausgewählt",
+                            systemImage: "person.crop.rectangle",
+                            description: Text("Wähle links eine Person aus oder lege eine neue an.")
+                        )
                     }
-                    .id(selectedPersonID)
-                } else {
-                    ContentUnavailableView(
-                        "Keine Person ausgewählt",
-                        systemImage: "person.crop.rectangle",
-                        description: Text("Wähle links eine Person aus oder lege eine neue an.")
-                    )
+                }
+                .toolbar {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button("Leihschein erstellen", systemImage: "doc.badge.plus") {
+                            // The selected person is suggested as lender.
+                            loanFormRequest = EditorItem(value: selectedPersonID)
+                        }
+                        .labelStyle(.titleAndIcon)
+                        .keyboardShortcut("l")
+                        .disabled(store.persons.count < 2)
+                        .help(store.persons.count < 2
+                              ? "Für einen Leihschein werden mindestens zwei Personen benötigt."
+                              : "Leihschein erstellen")
+                    }
                 }
             }
+        }
+        .sheet(item: $loanFormRequest) { item in
+            LoanFormView(preselectedLenderID: item.value)
         }
         .sheet(item: $newPerson) { item in
             PersonFormView(person: item.value) { saved in
@@ -75,6 +95,11 @@ struct ContentView: View {
                 PersonRow(person: person, weaponCount: store.weapons(ownedBy: person.id).count)
                     .tag(person.id)
                     .contextMenu {
+                        Button("Leihschein erstellen …", systemImage: "doc.badge.plus") {
+                            loanFormRequest = EditorItem(value: person.id)
+                        }
+                        .disabled(store.persons.count < 2)
+                        Divider()
                         Button("Löschen …", systemImage: "trash", role: .destructive) {
                             personPendingDeletion = person
                         }
@@ -104,6 +129,7 @@ struct ContentView: View {
                 Button("Neue Person", systemImage: "person.badge.plus") {
                     newPerson = EditorItem(value: Person())
                 }
+                .keyboardShortcut("n")
                 .help("Neue Person anlegen")
             }
         }
