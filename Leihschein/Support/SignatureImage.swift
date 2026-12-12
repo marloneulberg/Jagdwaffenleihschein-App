@@ -50,6 +50,10 @@ nonisolated enum SignatureImage {
         let opaqueBelow = 0.55   // luminance at and below which ink is fully opaque
         let clearAbove = 0.85    // luminance at and above which pixels become transparent
 
+        // Bounding box of visible ink, used to crop away empty margins.
+        // Note: bitmap rows run top to bottom in memory.
+        var minX = width, minY = height, maxX = -1, maxY = -1
+
         for offset in stride(from: 0, to: bytesPerRow * height, by: 4) {
             let red = Double(pixels[offset]) / 255
             let green = Double(pixels[offset + 1]) / 255
@@ -64,8 +68,28 @@ nonisolated enum SignatureImage {
             pixels[offset + 1] = UInt8(green * 0.6 * scale * 255)
             pixels[offset + 2] = UInt8(blue * 0.6 * scale * 255)
             pixels[offset + 3] = UInt8(alpha * 255)
+
+            if alpha > 0.1 {
+                let pixelIndex = offset / 4
+                let x = pixelIndex % width
+                let y = pixelIndex / width
+                minX = min(minX, x); maxX = max(maxX, x)
+                minY = min(minY, y); maxY = max(maxY, y)
+            }
         }
-        return context.makeImage()
+
+        guard let processed = context.makeImage() else { return nil }
+        // Nothing visible: keep the full (transparent) image rather than failing.
+        guard maxX >= minX, maxY >= minY else { return processed }
+
+        let padding = max(2, min(width, height) / 50)
+        let cropRect = CGRect(
+            x: max(0, minX - padding),
+            y: max(0, minY - padding),
+            width: min(width, maxX + padding + 1) - max(0, minX - padding),
+            height: min(height, maxY + padding + 1) - max(0, minY - padding)
+        )
+        return processed.cropping(to: cropRect) ?? processed
     }
 
     static func cgImage(from data: Data) -> CGImage? {

@@ -36,8 +36,18 @@ struct SignatureImageTests {
         let normalized = try #require(SignatureImage.normalizedPNG(from: png))
         let image = try #require(SignatureImage.cgImage(from: normalized))
 
-        #expect(try alpha(of: image, x: 5, y: 5) == 0)
+        #expect(try alpha(of: image, x: 0, y: 0) == 0)
         #expect(try alpha(of: image, x: image.width / 2, y: image.height / 2) == 255)
+    }
+
+    @Test func emptyMarginsAreCroppedWithSmallPadding() throws {
+        // Ink is 200 x 20 px inside a 400 x 200 px image; padding is 200 / 50 = 4 px.
+        let source = try makeScannedSignature()
+        let png = try #require(SignatureImage.pngData(from: source))
+        let image = try #require(SignatureImage.normalizedPNG(from: png).flatMap(SignatureImage.cgImage(from:)))
+
+        #expect(image.width == 208)
+        #expect(image.height == 28)
     }
 
     @Test func largeImagesAreDownsized() throws {
@@ -45,7 +55,9 @@ struct SignatureImageTests {
         let png = try #require(SignatureImage.pngData(from: source))
         let image = try #require(SignatureImage.normalizedPNG(from: png).flatMap(SignatureImage.cgImage(from:)))
 
-        #expect(max(image.width, image.height) == SignatureImage.maxPixelSize)
+        // Downsized to 1200 x 400 first, then cropped to the ink.
+        #expect(image.width <= SignatureImage.maxPixelSize / 2 + 20)
+        #expect(image.height < 400)
     }
 
     @Test func nonImageDataIsRejected() {
