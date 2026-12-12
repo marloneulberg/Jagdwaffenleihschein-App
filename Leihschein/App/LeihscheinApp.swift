@@ -8,20 +8,13 @@ struct LeihscheinApp: App {
     }
 
     var body: some Scene {
-        WindowGroup {
-            switch storeResult {
-            case .success(let store):
-                ContentView()
-                    .environment(store)
-            case .failure(let error):
-                ContentUnavailableView(
-                    "Datenbank konnte nicht geöffnet werden",
-                    systemImage: "exclamationmark.triangle",
-                    description: Text(error.localizedDescription)
-                )
-            }
-        }
         #if os(macOS)
+        // A single `Window` (instead of a `WindowGroup`) makes the app quit when its
+        // window is closed and removes the "New Window" command, so Cmd-N stays free
+        // for "Neue Person".
+        Window("Leihschein", id: "main") {
+            rootView
+        }
         .defaultSize(width: 1000, height: 720)
         .commands {
             CommandGroup(after: .importExport) {
@@ -32,6 +25,25 @@ struct LeihscheinApp: App {
                 }
             }
         }
+        #else
+        WindowGroup {
+            rootView
+        }
         #endif
+    }
+
+    @ViewBuilder
+    private var rootView: some View {
+        switch storeResult {
+        case .success(let store):
+            ContentView()
+                .environment(store)
+        case .failure(let error):
+            ContentUnavailableView(
+                "Datenbank konnte nicht geöffnet werden",
+                systemImage: "exclamationmark.triangle",
+                description: Text(error.localizedDescription)
+            )
+        }
     }
 }
