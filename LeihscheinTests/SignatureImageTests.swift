@@ -60,6 +60,54 @@ struct SignatureImageTests {
         #expect(image.height < 400)
     }
 
+    /// Dense writing in rows 40..<80 (from the top) and a thin descender down to row 120.
+    private func makeSignatureWithDescender(includeDescender: Bool) throws -> CGImage {
+        let width = 300, height = 130
+        let context = try #require(CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.setFillColor(CGColor(gray: 0, alpha: 1))
+        // CGContext's origin is bottom left: rows 40..<80 from the top are y 50..<90.
+        context.fill(CGRect(x: 20, y: height - 80, width: 260, height: 40))
+        if includeDescender {
+            context.fill(CGRect(x: 100, y: height - 120, width: 6, height: 40))
+        }
+        return try #require(context.makeImage())
+    }
+
+    @Test func baselineIgnoresThinDescenders() throws {
+        let image = try makeSignatureWithDescender(includeDescender: true)
+        let baseline = SignatureImage.detectBaseline(in: image)
+
+        // The writing ends at row 80 of 130 (0.615); the descender reaches row 120.
+        #expect(abs(baseline - 80.0 / 130.0) < 0.05)
+    }
+
+    @Test func baselineOfSignatureWithoutDescenderIsItsBottom() throws {
+        let image = try makeSignatureWithDescender(includeDescender: false)
+        #expect(abs(SignatureImage.detectBaseline(in: image) - 80.0 / 130.0) < 0.05)
+    }
+
+    @Test func denseStrokeAtTheBottomOfADescenderLoopIsIgnored() throws {
+        // Like a short name with a "g": the loop's bottom is a wide horizontal stroke
+        // (rows 110..<116) that is denser than the thin descender above it.
+        let width = 300, height = 130
+        let context = try #require(CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.setFillColor(CGColor(gray: 0, alpha: 1))
+        context.fill(CGRect(x: 20, y: height - 80, width: 260, height: 40))   // writing, rows 40..<80
+        context.fill(CGRect(x: 100, y: height - 116, width: 6, height: 36))   // descender stem
+        context.fill(CGRect(x: 40, y: height - 116, width: 120, height: 6))   // loop bottom
+        let image = try #require(context.makeImage())
+
+        #expect(abs(SignatureImage.detectBaseline(in: image) - 80.0 / 130.0) < 0.05)
+    }
+
     @Test func nonImageDataIsRejected() {
         #expect(SignatureImage.normalizedPNG(from: Data("kein Bild".utf8)) == nil)
     }

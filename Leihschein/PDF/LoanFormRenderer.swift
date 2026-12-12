@@ -69,9 +69,25 @@ nonisolated enum LoanFormRenderer {
         }
     }
 
-    /// Areas above the signature lines, in PDF points (origin bottom left).
-    static let lenderSignatureRect = CGRect(x: 62, y: 151, width: 220, height: 42)
-    static let borrowerSignatureRect = CGRect(x: 314, y: 151, width: 220, height: 42)
+    /// Where a signature goes, in PDF points (origin bottom left).
+    struct SignatureArea {
+        /// Left edge and usable width.
+        var minX: CGFloat
+        var width: CGFloat
+        /// The signature's baseline is placed here, just on the printed line (y ≈ 148).
+        var baselineY: CGFloat = 149
+        /// Room above the baseline, leaving a small gap below the box heading (y ≈ 197).
+        var heightAbove: CGFloat = 45.5
+        /// Room below the baseline for descenders. They may run slightly past the grey
+        /// box's edge (y ≈ 133), as on a paper form.
+        var depthBelow: CGFloat = 20
+        /// Overall height limit, so short signatures with tall letters do not get oversized.
+        var maximumHeight: CGFloat = 55
+    }
+
+    /// Both areas span nearly the full length of the printed signature lines.
+    static let lenderSignatureArea = SignatureArea(minX: 61, width: 223)
+    static let borrowerSignatureArea = SignatureArea(minX: 313, width: 223)
 
     /// Matches the template's own labels (7.7 pt), so values and labels look alike.
     static let fontSize: CGFloat = 8
@@ -164,8 +180,8 @@ nonisolated enum LoanFormRenderer {
         }
 
         if form.includesSignatures {
-            draw(signature: form.lender.signaturePNG, in: lenderSignatureRect, context: context)
-            draw(signature: form.borrower.signaturePNG, in: borrowerSignatureRect, context: context)
+            draw(signatureOf: form.lender, in: lenderSignatureArea, context: context)
+            draw(signatureOf: form.borrower, in: borrowerSignatureArea, context: context)
         }
 
         context.endPDFPage()
@@ -330,14 +346,34 @@ nonisolated enum LoanFormRenderer {
         context.restoreGState()
     }
 
-    /// Draws the signature scaled to fit, left aligned and resting on the signature line.
-    private static func draw(signature pngData: Data?, in rect: CGRect, context: CGContext) {
-        guard let pngData, let image = SignatureImage.cgImage(from: pngData),
+    /// The rectangle a signature image is drawn into: the image's baseline sits on the
+    /// signature line, the writing above it and descenders below it. The image is scaled
+    /// down as needed so neither part leaves its area.
+    static func signatureRect(imageSize: CGSize, baseline: Double, in area: SignatureArea) -> CGRect {
+        guard imageSize.width > 0, imageSize.height > 0 else { return .zero }
+        let baseline = CGFloat(min(1, max(0, baseline)))
+        let partAbove = imageSize.height * baseline
+        let partBelow = imageSize.height * (1 - baseline)
+
+        var scale = area.width / imageSize.width
+        if partAbove > 0 { scale = min(scale, area.heightAbove / partAbove) }
+        if partBelow > 0 { scale = min(scale, area.depthBelow / partBelow) }
+        scale = min(scale, area.maximumHeight / imageSize.height)
+
+        let size = CGSize(width: imageSize.width * scale, height: imageSize.height * scale)
+        return CGRect(x: area.minX, y: area.baselineY - partBelow * scale, width: size.width, height: size.height)
+    }
+
+    private static func draw(signatureOf person: Person, in area: SignatureArea, context: CGContext) {
+        guard let pngData = person.signaturePNG, let image = SignatureImage.cgImage(from: pngData),
               image.width > 0, image.height > 0 else { return }
 
-        let scale = min(rect.width / CGFloat(image.width), rect.height / CGFloat(image.height))
-        let size = CGSize(width: CGFloat(image.width) * scale, height: CGFloat(image.height) * scale)
-        let target = CGRect(origin: CGPoint(x: rect.minX, y: rect.minY), size: size)
+        let baseline = person.signatureBaseline ?? SignatureImage.detectBaseline(in: image)
+        let target = signatureRect(
+            imageSize: CGSize(width: image.width, height: image.height),
+            baseline: baseline,
+            in: area
+        )
 
         context.saveGState()
         context.interpolationQuality = .high

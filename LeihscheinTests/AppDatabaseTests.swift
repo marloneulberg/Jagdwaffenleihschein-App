@@ -46,6 +46,59 @@ struct AppDatabaseTests {
         #expect(try database.fetchPersons().first?.signaturePNG == person.signaturePNG)
     }
 
+    @Test func signatureBaselineRoundTripsAndIsClearedWithTheSignature() throws {
+        let database = try makeDatabase()
+        var person = Person.sample()
+        person.signaturePNG = Data([1, 2, 3])
+        person.signatureBaseline = 0.72
+        person = try database.save(person)
+        #expect(try database.fetchPersons().first?.signatureBaseline == 0.72)
+
+        person.signaturePNG = nil
+        try database.save(person)
+        #expect(try database.fetchPersons().first?.signatureBaseline == nil)
+    }
+
+    @Test func version1DatabaseIsMigratedWithoutLosingData() throws {
+        let url = FileManager.default.temporaryDirectory
+            .appending(path: "leihschein-migration-\(UUID().uuidString).sqlite")
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        // Create a database exactly as version 1 of the app did.
+        do {
+            let connection = try SQLiteConnection(path: url.path(percentEncoded: false))
+            try connection.execute("""
+                CREATE TABLE persons (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, last_name TEXT NOT NULL,
+                    first_name TEXT NOT NULL, street TEXT NOT NULL, postal_code TEXT NOT NULL,
+                    city TEXT NOT NULL, wbk_number TEXT, hunting_license_number TEXT NOT NULL,
+                    license_issued_on TEXT NOT NULL, issuing_authority TEXT NOT NULL,
+                    signature_png BLOB
+                );
+                CREATE TABLE weapons (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    owner_id INTEGER NOT NULL REFERENCES persons(id) ON DELETE CASCADE,
+                    kind TEXT NOT NULL, manufacturer_model TEXT NOT NULL,
+                    caliber TEXT NOT NULL, serial_number TEXT NOT NULL
+                );
+                INSERT INTO persons VALUES (1, 'Alt', 'Anna', 'Weg 1', '11111', 'Ort', NULL,
+                                            'JS-1', '2020-01-01', 'Amt', X'0102');
+                PRAGMA user_version = 1;
+                """)
+        }
+
+        let database = try AppDatabase(url: url)
+        let person = try #require(try database.fetchPersons().first)
+        #expect(person.lastName == "Alt")
+        #expect(person.signaturePNG == Data([1, 2]))
+        #expect(person.signatureBaseline == nil)
+
+        var updated = person
+        updated.signatureBaseline = 0.8
+        try database.save(updated)
+        #expect(try database.fetchPersons().first?.signatureBaseline == 0.8)
+    }
+
     @Test func updatePerson() throws {
         let database = try makeDatabase()
         var person = try database.save(Person.sample())

@@ -75,7 +75,12 @@ struct PersonFormView: View {
 
     private var signatureSection: some View {
         Section {
-            SignatureView(pngData: person.signaturePNG)
+            SignatureView(
+                pngData: person.signaturePNG,
+                baseline: person.effectiveSignatureBaseline,
+                maxHeight: 140,
+                onBaselineChange: { person.signatureBaseline = $0 }
+            )
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .dropDestination(for: URL.self) { urls, _ in
                     guard let url = urls.first else { return false }
@@ -87,15 +92,21 @@ struct PersonFormView: View {
                     isImportingSignature = true
                 }
                 if person.signaturePNG != nil {
+                    Button("Linie automatisch setzen") {
+                        person.signatureBaseline = person.signaturePNG
+                            .flatMap(SignatureImage.cgImage(from:))
+                            .map(SignatureImage.detectBaseline(in:))
+                    }
                     Button("Entfernen", role: .destructive) {
                         person.signaturePNG = nil
+                        person.signatureBaseline = nil
                     }
                 }
             }
         } header: {
             Text("Unterschrift (optional)")
         } footer: {
-            Text("Foto oder Scan der Unterschrift, am besten dunkle Schrift auf weißem Papier. Der helle Hintergrund wird automatisch entfernt. Die Unterschrift wird auf dem Leihschein eingefügt.")
+            Text("Foto oder Scan der Unterschrift, am besten dunkle Schrift auf weißem Papier. Der helle Hintergrund wird automatisch entfernt.\n\nDie grüne Linie ist die Unterschriftslinie des Leihscheins. Sie wird automatisch gesetzt und lässt sich mit der Maus verschieben: Die Schrift soll auf der Linie stehen, Unterlängen wie bei g, j oder y dürfen darunter reichen.")
         }
     }
 
@@ -109,6 +120,7 @@ struct PersonFormView: View {
             return
         }
         person.signaturePNG = png
+        person.signatureBaseline = SignatureImage.cgImage(from: png).map(SignatureImage.detectBaseline(in:))
     }
 
     private func save() {

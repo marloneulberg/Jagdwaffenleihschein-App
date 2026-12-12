@@ -37,7 +37,7 @@ struct PersonDetailView: View {
             }
 
             Section("Unterschrift") {
-                SignatureView(pngData: person.signaturePNG)
+                SignatureView(pngData: person.signaturePNG, baseline: person.effectiveSignatureBaseline)
             }
 
             Section {

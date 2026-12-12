@@ -133,4 +133,46 @@ struct LoanFormRendererTests {
         form.borrower.lastName = "Müller/Lüdenscheidt"
         #expect(LoanFormRenderer.suggestedFileName(for: form) == "Leihschein_Mustermann_an_Müller-Lüdenscheidt_2026-12-12.pdf")
     }
+
+    @Test func signatureBaselineSitsOnTheLineWithDescendersBelow() {
+        let area = LoanFormRenderer.lenderSignatureArea
+        // 400 x 100 px image whose writing line is 75 % down.
+        let rect = LoanFormRenderer.signatureRect(
+            imageSize: CGSize(width: 400, height: 100), baseline: 0.75, in: area
+        )
+        let scale = rect.height / 100
+        let baselineY = rect.minY + 25 * scale
+
+        #expect(abs(baselineY - area.baselineY) < 0.001)
+        #expect(rect.maxY <= area.baselineY + area.heightAbove + 0.001)
+        #expect(rect.minY >= area.baselineY - area.depthBelow - 0.001)
+        #expect(rect.width <= area.width + 0.001)
+    }
+
+    @Test func signatureWithoutDescenderRestsOnTheLine() {
+        let area = LoanFormRenderer.borrowerSignatureArea
+        let rect = LoanFormRenderer.signatureRect(
+            imageSize: CGSize(width: 1000, height: 200), baseline: 1, in: area
+        )
+        #expect(abs(rect.minY - area.baselineY) < 0.001)
+        #expect(rect.minX == area.minX)
+    }
+
+    @Test func tallSignaturesAreLimitedInHeight() {
+        let area = LoanFormRenderer.lenderSignatureArea
+        // A short, tall signature that would otherwise fill all room above and below the line.
+        let rect = LoanFormRenderer.signatureRect(
+            imageSize: CGSize(width: 300, height: 150), baseline: 0.69, in: area
+        )
+        #expect(abs(rect.height - area.maximumHeight) < 0.001)
+    }
+
+    @Test func deepDescendersShrinkTheSignature() {
+        let area = LoanFormRenderer.lenderSignatureArea
+        // Half of the image is below the baseline: the room below the line limits the size.
+        let rect = LoanFormRenderer.signatureRect(
+            imageSize: CGSize(width: 400, height: 100), baseline: 0.5, in: area
+        )
+        #expect(abs(rect.height / 2 - area.depthBelow) < 0.001)
+    }
 }

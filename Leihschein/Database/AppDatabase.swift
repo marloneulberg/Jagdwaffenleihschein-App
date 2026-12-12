@@ -59,6 +59,10 @@ nonisolated final class AppDatabase {
             );
             CREATE INDEX weapons_owner_id ON weapons(owner_id);
             """,
+            // Version 2: baseline of the signature image, so descenders can hang below the line.
+            """
+            ALTER TABLE persons ADD COLUMN signature_baseline REAL;
+            """,
         ]
 
         let currentVersion = connection.userVersion
@@ -99,6 +103,7 @@ nonisolated final class AppDatabase {
             .text(DateCoding.string(from: person.licenseIssuedOn)),
             .text(person.issuingAuthority),
             person.signaturePNG.map(SQLValue.blob) ?? .null,
+            person.signaturePNG == nil ? .null : person.signatureBaseline.map(SQLValue.real) ?? .null,
         ]
 
         if person.isPersisted {
@@ -107,7 +112,7 @@ nonisolated final class AppDatabase {
                 UPDATE persons SET
                     last_name = ?, first_name = ?, street = ?, postal_code = ?, city = ?,
                     wbk_number = ?, hunting_license_number = ?, license_issued_on = ?,
-                    issuing_authority = ?, signature_png = ?
+                    issuing_authority = ?, signature_png = ?, signature_baseline = ?
                 WHERE id = ?
                 """,
                 values + [.integer(person.id)]
@@ -118,8 +123,9 @@ nonisolated final class AppDatabase {
                 """
                 INSERT INTO persons (
                     last_name, first_name, street, postal_code, city, wbk_number,
-                    hunting_license_number, license_issued_on, issuing_authority, signature_png
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    hunting_license_number, license_issued_on, issuing_authority, signature_png,
+                    signature_baseline
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 values
             )
@@ -194,7 +200,8 @@ nonisolated final class AppDatabase {
             huntingLicenseNumber: row.text("hunting_license_number") ?? "",
             licenseIssuedOn: row.text("license_issued_on").flatMap(DateCoding.date(from:)) ?? .now,
             issuingAuthority: row.text("issuing_authority") ?? "",
-            signaturePNG: row.blob("signature_png")
+            signaturePNG: row.blob("signature_png"),
+            signatureBaseline: row.real("signature_baseline")
         )
     }
 

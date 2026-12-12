@@ -20,8 +20,18 @@ nonisolated struct Person: Identifiable, Hashable, Sendable {
     var issuingAuthority: String = ""
     /// Optional signature image, normalized to PNG.
     var signaturePNG: Data?
+    /// Where the signature's writing line is, as a fraction of the image height from the top
+    /// (0 = top, 1 = bottom). Descenders such as in "g" hang below it. Nil = detect automatically.
+    var signatureBaseline: Double?
 
     var isPersisted: Bool { id != 0 }
+
+    /// The stored baseline, or an automatically detected one for older signatures.
+    var effectiveSignatureBaseline: Double? {
+        guard let signaturePNG else { return nil }
+        if let signatureBaseline { return signatureBaseline }
+        return SignatureImage.cgImage(from: signaturePNG).map(SignatureImage.detectBaseline(in:))
+    }
 
     /// "Lastname, Firstname", as expected by the form's "Name, Vorname" field.
     var formalName: String {

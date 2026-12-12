@@ -5,6 +5,7 @@ import SQLite3
 nonisolated enum SQLValue: Equatable, Sendable {
     case null
     case integer(Int64)
+    case real(Double)
     case text(String)
     case blob(Data)
 }
@@ -16,6 +17,14 @@ nonisolated struct SQLRow: Sendable {
     func integer(_ column: String) -> Int64? {
         if case .integer(let value) = values[column] { return value }
         return nil
+    }
+
+    func real(_ column: String) -> Double? {
+        switch values[column] {
+        case .real(let value): value
+        case .integer(let value): Double(value)
+        default: nil
+        }
     }
 
     func text(_ column: String) -> String? {
@@ -149,6 +158,8 @@ nonisolated final class SQLiteConnection {
                 bindResult = sqlite3_bind_null(statement, index)
             case .integer(let number):
                 bindResult = sqlite3_bind_int64(statement, index, number)
+            case .real(let number):
+                bindResult = sqlite3_bind_double(statement, index, number)
             case .text(let string):
                 bindResult = sqlite3_bind_text(statement, index, string, -1, Self.transient)
             case .blob(let data):
@@ -171,6 +182,8 @@ nonisolated final class SQLiteConnection {
             switch sqlite3_column_type(statement, column) {
             case SQLITE_INTEGER:
                 values[name] = .integer(sqlite3_column_int64(statement, column))
+            case SQLITE_FLOAT:
+                values[name] = .real(sqlite3_column_double(statement, column))
             case SQLITE_TEXT:
                 values[name] = .text(String(cString: sqlite3_column_text(statement, column)))
             case SQLITE_BLOB:
