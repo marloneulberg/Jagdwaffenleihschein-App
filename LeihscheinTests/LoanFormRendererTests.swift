@@ -25,13 +25,24 @@ struct LoanFormRendererTests {
         )
     }
 
-    @Test func templateIsBundledAndHasAllFields() throws {
-        let url = try #require(LoanFormRenderer.bundledTemplateURL)
-        let page = try #require(PDFDocument(url: url)?.page(at: 0))
-        let names = Set(page.annotations.compactMap(\.fieldName))
+    @Test(.enabled(if: TemplateFixture.isAvailable))
+    func templateFixtureIsAKnownVersionWithAllFields() throws {
+        let data = try Data(contentsOf: try #require(TemplateFixture.url))
+        #expect(try FormTemplate.check(data) == .known)
+    }
 
-        for field in LoanFormRenderer.Field.allCases {
-            #expect(names.contains(field.rawValue), "Missing field \(field.rawValue)")
+    @Test func checkRejectsFilesThatAreNotPDFs() {
+        #expect(throws: FormTemplate.TemplateError.self) {
+            try FormTemplate.check(Data("kein PDF".utf8))
+        }
+    }
+
+    @Test func checkRejectsPDFsWithoutTheFormFields() throws {
+        let document = PDFDocument()
+        document.insert(PDFPage(), at: 0)
+        let data = try #require(document.dataRepresentation())
+        #expect(throws: FormTemplate.TemplateError.self) {
+            try FormTemplate.check(data)
         }
     }
 
@@ -51,8 +62,9 @@ struct LoanFormRendererTests {
         #expect(values.count == LoanFormRenderer.Field.allCases.count)
     }
 
-    @Test func renderedPDFIsFlatAndContainsTheValues() throws {
-        let data = try LoanFormRenderer.render(try makeForm())
+    @Test(.enabled(if: TemplateFixture.isAvailable))
+    func renderedPDFIsFlatAndContainsTheValues() throws {
+        let data = try LoanFormRenderer.render(try makeForm(), templateURL: TemplateFixture.url)
         let document = try #require(PDFDocument(data: data))
         let page = try #require(document.page(at: 0))
 
@@ -65,7 +77,8 @@ struct LoanFormRendererTests {
         }
     }
 
-    @Test func renderingWithSignaturesSucceeds() throws {
+    @Test(.enabled(if: TemplateFixture.isAvailable))
+    func renderingWithSignaturesSucceeds() throws {
         var form = try makeForm()
         let context = try #require(CGContext(
             data: nil, width: 300, height: 100, bitsPerComponent: 8, bytesPerRow: 0,
@@ -76,15 +89,16 @@ struct LoanFormRendererTests {
         context.fill(CGRect(x: 20, y: 40, width: 260, height: 8))
         form.lender.signaturePNG = SignatureImage.pngData(from: try #require(context.makeImage()))
 
-        let withSignature = try LoanFormRenderer.render(form)
+        let withSignature = try LoanFormRenderer.render(form, templateURL: TemplateFixture.url)
         form.includesSignatures = false
-        let withoutSignature = try LoanFormRenderer.render(form)
+        let withoutSignature = try LoanFormRenderer.render(form, templateURL: TemplateFixture.url)
 
         #expect(withSignature.count > withoutSignature.count)
     }
 
-    @Test func valuesShareTheirLabelsBaselineAndTheirBoxesLeftEdge() throws {
-        let url = try #require(LoanFormRenderer.bundledTemplateURL)
+    @Test(.enabled(if: TemplateFixture.isAvailable))
+    func valuesShareTheirLabelsBaselineAndTheirBoxesLeftEdge() throws {
+        let url = try #require(TemplateFixture.url)
         let page = try #require(PDFDocument(url: url)?.page(at: 0))
         let layouts = LoanFormRenderer.fieldLayouts(on: page)
 
@@ -106,12 +120,13 @@ struct LoanFormRendererTests {
         #expect(kindBaseline > 655.5 && kindBaseline < 660)
     }
 
-    @Test func overlongValuesStillRender() throws {
+    @Test(.enabled(if: TemplateFixture.isAvailable))
+    func overlongValuesStillRender() throws {
         var form = try makeForm()
         form.weapon.manufacturerModel = String(repeating: "Sehr langer Herstellername ", count: 10)
         form.remarks = String(repeating: "Viel Text für die Bemerkungen. ", count: 40)
 
-        let data = try LoanFormRenderer.render(form)
+        let data = try LoanFormRenderer.render(form, templateURL: TemplateFixture.url)
         let text = try #require(PDFDocument(data: data)?.page(at: 0)?.string)
 
         // Both values are shrunk and cut off instead of running over the form.

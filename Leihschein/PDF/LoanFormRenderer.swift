@@ -14,8 +14,8 @@ nonisolated struct LoanForm: Sendable {
     var includesSignatures: Bool = true
 }
 
-/// Fills the bundled DJV template ("Musterformular zur Waffenausleihe") and
-/// returns a flattened, single-page PDF.
+/// Fills the DJV template ("Musterformular zur Waffenausleihe", see `FormTemplate`)
+/// and returns a flattened, single-page PDF.
 nonisolated enum LoanFormRenderer {
     /// AcroForm field names of the template, in reading order.
     enum Field: String, CaseIterable, Sendable {
@@ -63,7 +63,7 @@ nonisolated enum LoanFormRenderer {
 
         var errorDescription: String? {
             switch self {
-            case .templateMissing: "Die PDF-Vorlage wurde im App-Paket nicht gefunden."
+            case .templateMissing: "Es ist noch keine Formularvorlage eingerichtet. Lade sie unter „Formularvorlage …“ vom DJV herunter."
             case .templateUnreadable: "Die PDF-Vorlage konnte nicht gelesen werden."
             }
         }
@@ -99,10 +99,6 @@ nonisolated enum LoanFormRenderer {
     /// Most lines the remarks area can hold above its label line.
     private static let maximumRemarksLines = 4
 
-    static var bundledTemplateURL: URL? {
-        Bundle.main.url(forResource: "Waffenausleihe_Vorlage", withExtension: "pdf")
-    }
-
     /// The text that goes into each form field.
     static func fieldValues(for form: LoanForm) -> [Field: String] {
         let lender = form.lender.trimmed()
@@ -137,7 +133,7 @@ nonisolated enum LoanFormRenderer {
     }
 
     /// Renders the filled form. The result contains no editable fields.
-    static func render(_ form: LoanForm, templateURL: URL? = bundledTemplateURL) throws -> Data {
+    static func render(_ form: LoanForm, templateURL: URL? = FormTemplate.installedURL) throws -> Data {
         guard let templateURL else { throw RenderError.templateMissing }
         guard let document = PDFDocument(url: templateURL), let page = document.page(at: 0) else {
             throw RenderError.templateUnreadable

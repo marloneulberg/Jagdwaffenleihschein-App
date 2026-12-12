@@ -11,3 +11,7 @@ xcuserdata/
 *.ipa
 *.dSYM.zip
 *.dSYM
+
+# DJV form template: not distributed with this repository (see README)
+*.pdf
+*.bundle

@@ -4,8 +4,20 @@ A small SwiftUI app for creating firearm loan forms ("Leihschein") based on the
 DJV template *Musterformular zur Waffenausleihe*. The user interface is German,
 because the app is meant for German hunters.
 
+> **Inoffizielles Projekt.** Diese App ist nicht vom Deutschen Jagdverband (DJV)
+> erstellt, geprüft oder unterstützt. Sie füllt lediglich das öffentlich
+> angebotene Musterformular des DJV aus.
+>
+> **Keine Rechtsberatung, keine Gewähr.** Die App wird ohne jede Gewährleistung
+> bereitgestellt. Prüfe jeden erstellten Leihschein selbst auf Richtigkeit und
+> darauf, ob er den aktuellen waffenrechtlichen Vorgaben (u. a. § 12 und § 38
+> WaffG) und den Anforderungen deiner Behörde genügt. Die Verantwortung für den
+> Verleih und die Angaben liegt bei Leihgeber und Leihnehmer.
+
 ## Features
 
+- On first launch, the app downloads the DJV form template from the DJV website
+  (or lets you choose the PDF yourself) and stores it locally. See *Template*.
 - Manage persons (name, address, WBK number, hunting license, issuing authority,
   optional signature image) and any number of weapons per person.
 - Create a loan form: choose a lender, one of the lender's weapons and a borrower.
@@ -54,10 +66,9 @@ opens its folder.
 | `Leihschein/App` | App entry point |
 | `Leihschein/Models` | `Person`, `Weapon` |
 | `Leihschein/Database` | SQLite wrapper, schema and migrations (`AppDatabase`), observable `PersonStore` |
-| `Leihschein/PDF` | `LoanFormRenderer` (fills and flattens the template), preview, printing, export |
+| `Leihschein/PDF` | `FormTemplate` (download, check and storage of the template), `LoanFormRenderer` (fills and flattens it), preview, printing, export |
 | `Leihschein/Views` | SwiftUI screens |
 | `Leihschein/Support` | Signature image processing, date formatting |
-| `Leihschein/Resources` | The DJV form template |
 | `LeihscheinTests` | Unit tests (Swift Testing) |
 
 The template is an AcroForm PDF with the fields `Textfeld 1` to `Textfeld 20`.
@@ -72,6 +83,33 @@ applied once and tracked via `PRAGMA user_version`.
 
 ## Template
 
-`Leihschein/Resources/Waffenausleihe_Vorlage.pdf` is the form template published
-by the Deutscher Jagdverband (DJV). Its rights remain with the DJV. Check before
-publishing this repository.
+The form template *Musterformular zur Waffenausleihe* belongs to the Deutscher
+Jagdverband (DJV) and is **not part of this repository**. The app downloads it
+once from the DJV website:
+
+```
+https://www.jagdverband.de/sites/default/files/2018-11_Vordruck_Musterformular_Waffenausleihe.pdf
+```
+
+If the download fails, the PDF can be downloaded by hand from the
+[DJV downloads page](https://www.jagdverband.de/downloads/jagdpraxis-downloads)
+and chosen in the app (*Ablage → Formularvorlage …*). The file is stored next to
+the database as `Waffenausleihe_Vorlage.pdf`.
+
+Before storing it, the app checks that the PDF contains all form fields
+`Textfeld 1` to `Textfeld 20`. It also compares the file's SHA-256 checksum with
+the versions listed in `FormTemplate.knownChecksums`. If the DJV publishes a
+changed form, the app still accepts it when all fields are present, but warns
+that the layout has not been checked. After checking a new version, add its
+checksum to that list.
+
+### Tests
+
+Tests that render the form need the template. Download it and save it as
+`LeihscheinTests/Fixtures/Waffenausleihe_Vorlage.pdf` (ignored by git). Without
+it, these tests are skipped.
+
+## License
+
+The code is released under the MIT License, see [LICENSE](LICENSE). The license
+does not cover the DJV form template, whose rights remain with the DJV.

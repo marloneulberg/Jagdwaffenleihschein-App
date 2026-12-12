@@ -9,6 +9,7 @@ struct ContentView: View {
     @State private var personPendingDeletion: Person?
     @State private var loanFormRequest: EditorItem<Int64?>?
     @State private var searchText = ""
+    @State private var isShowingTemplateSetup = false
 
     private var filteredPersons: [Person] {
         let query = searchText.trimmed
@@ -41,7 +42,7 @@ struct ContentView: View {
                     ToolbarItem(placement: .primaryAction) {
                         Button("Leihschein erstellen", systemImage: "doc.badge.plus") {
                             // The selected person is suggested as lender.
-                            loanFormRequest = EditorItem(value: selectedPersonID)
+                            requestLoanForm(lenderID: selectedPersonID)
                         }
                         .labelStyle(.titleAndIcon)
                         .keyboardShortcut("l")
@@ -55,6 +56,18 @@ struct ContentView: View {
         }
         .sheet(item: $loanFormRequest) { item in
             LoanFormView(preselectedLenderID: item.value)
+        }
+        .sheet(isPresented: $isShowingTemplateSetup) {
+            TemplateSetupView()
+        }
+        .onAppear {
+            // The DJV template is not shipped with the app, so it is set up on first launch.
+            if FormTemplate.installedURL == nil {
+                isShowingTemplateSetup = true
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .showTemplateSetup)) { _ in
+            isShowingTemplateSetup = true
         }
         .sheet(item: $newPerson) { item in
             PersonFormView(person: item.value) { saved in
@@ -89,6 +102,15 @@ struct ContentView: View {
         }
     }
 
+    /// Opens the loan form, or the template setup if no template is set up yet.
+    private func requestLoanForm(lenderID: Int64?) {
+        if FormTemplate.installedURL == nil {
+            isShowingTemplateSetup = true
+        } else {
+            loanFormRequest = EditorItem(value: lenderID)
+        }
+    }
+
     private var sidebar: some View {
         List(selection: $selectedPersonID) {
             ForEach(filteredPersons) { person in
@@ -96,7 +118,7 @@ struct ContentView: View {
                     .tag(person.id)
                     .contextMenu {
                         Button("Leihschein erstellen …", systemImage: "doc.badge.plus") {
-                            loanFormRequest = EditorItem(value: person.id)
+                            requestLoanForm(lenderID: person.id)
                         }
                         .disabled(store.persons.count < 2)
                         Divider()
@@ -132,6 +154,13 @@ struct ContentView: View {
                 .keyboardShortcut("n")
                 .help("Neue Person anlegen")
             }
+            #if !os(macOS)
+            ToolbarItem(placement: .secondaryAction) {
+                Button("Formularvorlage …", systemImage: "doc.text") {
+                    isShowingTemplateSetup = true
+                }
+            }
+            #endif
         }
     }
 }

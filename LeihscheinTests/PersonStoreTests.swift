@@ -30,14 +30,15 @@ struct PersonStoreTests {
         #expect(store.errorMessage != nil)
     }
 
-    @Test func endToEndLoanFormFromStoredData() throws {
+    @Test(.enabled(if: TemplateFixture.isAvailable))
+    func endToEndLoanFormFromStoredData() throws {
         let store = PersonStore(database: try AppDatabase(url: nil))
         let lender = try #require(store.save(Person.sample(lastName: "Mustermann")))
         let borrower = try #require(store.save(Person.sample(lastName: "Becker", firstName: "Jana")))
         let weapon = try #require(store.save(Weapon.sample(ownerID: lender.id)))
 
         let form = LoanForm(weapon: weapon, lender: lender, borrower: borrower, handoverDate: .now)
-        let data = try LoanFormRenderer.render(form)
+        let data = try LoanFormRenderer.render(form, templateURL: TemplateFixture.url)
         let text = try #require(PDFDocument(data: data)?.page(at: 0)?.string)
 
         #expect(text.contains("Becker, Jana"))

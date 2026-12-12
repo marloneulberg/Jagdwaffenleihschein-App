@@ -18,6 +18,9 @@ struct LeihscheinApp: App {
         .defaultSize(width: 1000, height: 720)
         .commands {
             CommandGroup(after: .importExport) {
+                Button("Formularvorlage …") {
+                    NotificationCenter.default.post(name: .showTemplateSetup, object: nil)
+                }
                 Button("Datenbank im Finder zeigen") {
                     if let url = try? AppDatabase.defaultURL() {
                         NSWorkspace.shared.activateFileViewerSelecting([url])
