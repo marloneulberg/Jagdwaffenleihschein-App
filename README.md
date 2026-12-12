@@ -61,9 +61,11 @@ opens its folder.
 | `LeihscheinTests` | Unit tests (Swift Testing) |
 
 The template is an AcroForm PDF with the fields `Textfeld 1` to `Textfeld 20`.
-`LoanFormRenderer.Field` maps them to their meaning. The renderer fills the
-fields, draws the page into a new PDF context and adds the signatures. The
-result is a static PDF without editable fields.
+`LoanFormRenderer.Field` maps them to their meaning. The renderer uses the
+field positions, but draws the values itself with Core Text at 8 pt, the size of
+the template's labels. Each value sits on the baseline of its label, and the
+values of one box share a left edge. Overlong values shrink down to 6 pt and
+are then cut off with "…". The result is a static PDF without editable fields.
 
 Schema changes go into the `migrations` array in `AppDatabase`. Each entry is
 applied once and tracked via `PRAGMA user_version`.
