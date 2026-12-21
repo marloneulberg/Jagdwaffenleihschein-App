@@ -1,21 +1,78 @@
+import CryptoKit
 import Foundation
 
-/// Persistence for persons and their weapons, backed by a local SQLite file.
+/// Persistence for persons and their weapons.
+///
+/// The database runs in memory. After every committed change, the whole database is
+/// serialized, encrypted with AES-256-GCM and written atomically to one file, so no
+/// unencrypted data ever touches the disk.
 nonisolated final class AppDatabase {
     private let connection: SQLiteConnection
+    /// File and key the database is saved to; nil for a throwaway in-memory database.
+    private let storage: (url: URL, key: SymmetricKey)?
+    /// True while a write is running, so nested writes join it and save only once.
+    private var isWriting = false
 
-    /// Opens the database at `url`, or an in-memory database when `url` is nil.
-    init(url: URL?) throws {
-        connection = try SQLiteConnection(path: url?.path(percentEncoded: false) ?? ":memory:")
+    /// A throwaway in-memory database that is never saved (tests, previews).
+    convenience init() throws {
+        try self.init(storage: nil)
+    }
+
+    /// Opens the encrypted database at `fileURL`, or creates it if the file does not exist.
+    convenience init(fileURL: URL, key: SymmetricKey) throws {
+        try self.init(storage: (fileURL, key))
+    }
+
+    private init(storage: (url: URL, key: SymmetricKey)?) throws {
+        connection = try SQLiteConnection(path: ":memory:")
+        self.storage = storage
+        if let storage, FileManager.default.fileExists(atPath: storage.url.path(percentEncoded: false)) {
+            try connection.deserialize(EncryptedFile.read(from: storage.url, with: storage.key))
+        }
         try migrate()
     }
 
-    /// Location of the app's database file.
+    /// Opens the encrypted database at `url` with the key from `keyStore`.
+    ///
+    /// On first launch (no file, no key) a new random key is created and stored.
+    /// A file without a key can never be decrypted again and is reported as `keyMissing`.
+    static func openEncrypted(at url: URL, keyStore: DatabaseKeyStore) throws -> AppDatabase {
+        if let key = try keyStore.loadKey() {
+            return try AppDatabase(fileURL: url, key: key)
+        }
+        guard !FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else {
+            throw DatabaseOpenError.keyMissing
+        }
+        let key = SymmetricKey(size: .bits256)
+        try keyStore.storeKey(key)
+        return try AppDatabase(fileURL: url, key: key)
+    }
+
+    /// Deletes the database file and its key. All data is lost.
+    static func reset(at url: URL, keyStore: DatabaseKeyStore) throws {
+        if FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) {
+            try FileManager.default.removeItem(at: url)
+        }
+        try keyStore.deleteKey()
+    }
+
+    // MARK: - Locations
+
+    /// Location of the app's encrypted database file.
     ///
     /// The file lives in `~/Library/Application Support/<bundle id>/` (on iOS inside the
     /// app container). On macOS it therefore survives moving the app to the Trash, while
     /// uninstallers such as AppCleaner find and remove it via the bundle identifier.
     static func defaultURL() throws -> URL {
+        try supportFolder().appending(path: "Leihschein.encrypted")
+    }
+
+    /// The unencrypted SQLite file of app version 1.x.
+    static func legacyURL() throws -> URL {
+        try supportFolder().appending(path: "Leihschein.sqlite")
+    }
+
+    private static func supportFolder() throws -> URL {
         let fileManager = FileManager.default
         let support = try fileManager.url(
             for: .applicationSupportDirectory,
@@ -26,7 +83,25 @@ nonisolated final class AppDatabase {
         let folderName = Bundle.main.bundleIdentifier ?? "de.leihschein.Leihschein"
         let folder = support.appending(path: folderName, directoryHint: .isDirectory)
         try fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
-        return folder.appending(path: "Leihschein.sqlite")
+        return folder
+    }
+
+    // MARK: - Writing
+
+    /// Runs `body` in a transaction and then saves the encrypted file.
+    /// Nested calls join the outer write, so the file is written once at the end.
+    private func write<T>(_ body: () throws -> T) throws -> T {
+        if isWriting { return try body() }
+        isWriting = true
+        defer { isWriting = false }
+        let value = try connection.transaction(body)
+        try persist()
+        return value
+    }
+
+    private func persist() throws {
+        guard let storage else { return }
+        try EncryptedFile.write(connection.serialize(), to: storage.url, with: storage.key)
     }
 
     // MARK: - Schema
@@ -34,7 +109,7 @@ nonisolated final class AppDatabase {
     /// Applies all migrations newer than the stored schema version.
     private func migrate() throws {
         let migrations: [String] = [
-            // Version 1: initial schema.
+            // Version 1: initial schema of the encrypted database (app version 2.0.0).
             """
             CREATE TABLE persons (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -47,7 +122,8 @@ nonisolated final class AppDatabase {
                 hunting_license_number TEXT NOT NULL,
                 license_issued_on TEXT NOT NULL,
                 issuing_authority TEXT NOT NULL,
-                signature_png BLOB
+                signature_png BLOB,
+                signature_baseline REAL
             );
             CREATE TABLE weapons (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -59,16 +135,12 @@ nonisolated final class AppDatabase {
             );
             CREATE INDEX weapons_owner_id ON weapons(owner_id);
             """,
-            // Version 2: baseline of the signature image, so descenders can hang below the line.
-            """
-            ALTER TABLE persons ADD COLUMN signature_baseline REAL;
-            """,
         ]
 
         let currentVersion = connection.userVersion
         guard currentVersion < migrations.count else { return }
 
-        try connection.transaction {
+        try write {
             for version in currentVersion..<migrations.count {
                 try connection.execute(migrations[version])
             }
@@ -106,38 +178,40 @@ nonisolated final class AppDatabase {
             person.signaturePNG == nil ? .null : person.signatureBaseline.map(SQLValue.real) ?? .null,
         ]
 
-        if person.isPersisted {
-            try connection.run(
-                """
-                UPDATE persons SET
-                    last_name = ?, first_name = ?, street = ?, postal_code = ?, city = ?,
-                    wbk_number = ?, hunting_license_number = ?, license_issued_on = ?,
-                    issuing_authority = ?, signature_png = ?, signature_baseline = ?
-                WHERE id = ?
-                """,
-                values + [.integer(person.id)]
-            )
-            return person
-        } else {
-            try connection.run(
-                """
-                INSERT INTO persons (
-                    last_name, first_name, street, postal_code, city, wbk_number,
-                    hunting_license_number, license_issued_on, issuing_authority, signature_png,
-                    signature_baseline
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                values
-            )
-            var saved = person
-            saved.id = connection.lastInsertRowID
-            return saved
+        return try write {
+            if person.isPersisted {
+                try connection.run(
+                    """
+                    UPDATE persons SET
+                        last_name = ?, first_name = ?, street = ?, postal_code = ?, city = ?,
+                        wbk_number = ?, hunting_license_number = ?, license_issued_on = ?,
+                        issuing_authority = ?, signature_png = ?, signature_baseline = ?
+                    WHERE id = ?
+                    """,
+                    values + [.integer(person.id)]
+                )
+                return person
+            } else {
+                try connection.run(
+                    """
+                    INSERT INTO persons (
+                        last_name, first_name, street, postal_code, city, wbk_number,
+                        hunting_license_number, license_issued_on, issuing_authority, signature_png,
+                        signature_baseline
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    values
+                )
+                var saved = person
+                saved.id = connection.lastInsertRowID
+                return saved
+            }
         }
     }
 
     /// Deletes the person together with all of their weapons.
     func deletePerson(id: Int64) throws {
-        try connection.run("DELETE FROM persons WHERE id = ?", [.integer(id)])
+        try write { try connection.run("DELETE FROM persons WHERE id = ?", [.integer(id)]) }
     }
 
     // MARK: - Weapons
@@ -159,31 +233,33 @@ nonisolated final class AppDatabase {
             .text(weapon.serialNumber),
         ]
 
-        if weapon.isPersisted {
-            try connection.run(
-                """
-                UPDATE weapons SET owner_id = ?, kind = ?, manufacturer_model = ?, caliber = ?, serial_number = ?
-                WHERE id = ?
-                """,
-                values + [.integer(weapon.id)]
-            )
-            return weapon
-        } else {
-            try connection.run(
-                """
-                INSERT INTO weapons (owner_id, kind, manufacturer_model, caliber, serial_number)
-                VALUES (?, ?, ?, ?, ?)
-                """,
-                values
-            )
-            var saved = weapon
-            saved.id = connection.lastInsertRowID
-            return saved
+        return try write {
+            if weapon.isPersisted {
+                try connection.run(
+                    """
+                    UPDATE weapons SET owner_id = ?, kind = ?, manufacturer_model = ?, caliber = ?, serial_number = ?
+                    WHERE id = ?
+                    """,
+                    values + [.integer(weapon.id)]
+                )
+                return weapon
+            } else {
+                try connection.run(
+                    """
+                    INSERT INTO weapons (owner_id, kind, manufacturer_model, caliber, serial_number)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    values
+                )
+                var saved = weapon
+                saved.id = connection.lastInsertRowID
+                return saved
+            }
         }
     }
 
     func deleteWeapon(id: Int64) throws {
-        try connection.run("DELETE FROM weapons WHERE id = ?", [.integer(id)])
+        try write { try connection.run("DELETE FROM weapons WHERE id = ?", [.integer(id)]) }
     }
 
     // MARK: - Import
@@ -196,7 +272,7 @@ nonisolated final class AppDatabase {
     /// and manufacturer/model. Importing the same file twice therefore changes nothing.
     @discardableResult
     func importData(_ export: DataExport) throws -> ImportSummary {
-        try connection.transaction {
+        try write {
             var summary = ImportSummary()
             var persons = try fetchPersons()
             let weapons = try fetchWeapons()
@@ -244,6 +320,42 @@ nonisolated final class AppDatabase {
         lhs.trimmed.compare(rhs.trimmed, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
     }
 
+    // MARK: - Version 1 migration
+
+    /// Moves the data of app version 1's unencrypted database at `url` into this database,
+    /// then deletes the old file. Does nothing if there is no file.
+    ///
+    /// The old file is only deleted after the data was saved encrypted. If anything fails,
+    /// it stays in place and the migration runs again at the next launch. Because the
+    /// import merges, persons and weapons that are already present are not duplicated.
+    @discardableResult
+    func migrateLegacyDatabase(at url: URL) throws -> ImportSummary? {
+        let fileManager = FileManager.default
+        guard fileManager.fileExists(atPath: url.path(percentEncoded: false)) else { return nil }
+
+        var summary = ImportSummary()
+        do {
+            // Scoped so the old connection is closed before its file is deleted.
+            let legacy = try SQLiteConnection(path: url.path(percentEncoded: false))
+            // Read with `query`, not `userVersion`: that one returns 0 for a file that is no
+            // database, which would make a damaged file look empty and get it deleted.
+            let schemaVersion = try legacy.query("PRAGMA user_version").first?.integer("user_version") ?? 0
+            if schemaVersion > 0 {
+                let persons = try legacy.query("SELECT * FROM persons").map(Self.person(from:))
+                let weapons = try legacy.query("SELECT * FROM weapons").map(Self.weapon(from:))
+                summary = try importData(DataExport(persons: persons, weapons: weapons))
+            }
+        }
+
+        for suffix in ["", "-journal", "-wal", "-shm"] {
+            let file = URL(filePath: url.path(percentEncoded: false) + suffix)
+            if fileManager.fileExists(atPath: file.path(percentEncoded: false)) {
+                try fileManager.removeItem(at: file)
+            }
+        }
+        return summary
+    }
+
     // MARK: - Row mapping
 
     private static func person(from row: SQLRow) -> Person {
@@ -272,6 +384,17 @@ nonisolated final class AppDatabase {
             caliber: row.text("caliber") ?? "",
             serialNumber: row.text("serial_number") ?? ""
         )
+    }
+}
+
+nonisolated enum DatabaseOpenError: LocalizedError, Equatable {
+    case keyMissing
+
+    var errorDescription: String? {
+        switch self {
+        case .keyMissing:
+            "Der Schlüssel der Datenbank fehlt im Schlüsselbund. Ohne ihn lässt sich die Datenbank nicht mehr entschlüsseln."
+        }
     }
 }
 

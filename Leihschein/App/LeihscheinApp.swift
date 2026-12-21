@@ -2,10 +2,8 @@ import SwiftUI
 
 @main
 struct LeihscheinApp: App {
-    /// The store, or the error that prevented opening the database.
-    @State private var storeResult: Result<PersonStore, Error> = Result {
-        PersonStore(database: try AppDatabase(url: AppDatabase.defaultURL()))
-    }
+    /// Locks the encrypted database until the user authenticates.
+    @State private var session = AppSession()
 
     var body: some Scene {
         #if os(macOS)
@@ -46,16 +44,14 @@ struct LeihscheinApp: App {
 
     @ViewBuilder
     private var rootView: some View {
-        switch storeResult {
-        case .success(let store):
+        switch session.phase {
+        case .locked, .unlocking:
+            LockView(session: session)
+        case .unlocked(let store):
             ContentView()
                 .environment(store)
-        case .failure(let error):
-            ContentUnavailableView(
-                "Datenbank konnte nicht geöffnet werden",
-                systemImage: "exclamationmark.triangle",
-                description: Text(error.localizedDescription)
-            )
+        case .failed(let message, let canReset):
+            DatabaseErrorView(session: session, message: message, canReset: canReset)
         }
     }
 }

@@ -5,7 +5,7 @@ import Testing
 
 struct PersonStoreTests {
     @Test func savingAndDeletingKeepsMemoryInSyncWithDatabase() throws {
-        let database = try AppDatabase(url: nil)
+        let database = try AppDatabase()
         let store = PersonStore(database: database)
 
         let lender = try #require(store.save(Person.sample(lastName: "Mustermann")))
@@ -24,7 +24,7 @@ struct PersonStoreTests {
     }
 
     @Test func failedSaveReportsAnError() throws {
-        let store = PersonStore(database: try AppDatabase(url: nil))
+        let store = PersonStore(database: try AppDatabase())
 
         #expect(store.save(Weapon.sample(ownerID: 42)) == nil)
         #expect(store.errorMessage != nil)
@@ -32,7 +32,7 @@ struct PersonStoreTests {
 
     @Test(.enabled(if: TemplateFixture.isAvailable))
     func endToEndLoanFormFromStoredData() throws {
-        let store = PersonStore(database: try AppDatabase(url: nil))
+        let store = PersonStore(database: try AppDatabase())
         let lender = try #require(store.save(Person.sample(lastName: "Mustermann")))
         let borrower = try #require(store.save(Person.sample(lastName: "Becker", firstName: "Jana")))
         let weapon = try #require(store.save(Weapon.sample(ownerID: lender.id)))

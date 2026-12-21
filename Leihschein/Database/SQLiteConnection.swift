@@ -125,6 +125,45 @@ nonisolated final class SQLiteConnection {
         try execute("PRAGMA user_version = \(version)")
     }
 
+    /// Returns the complete database as the bytes of an SQLite file.
+    func serialize() throws -> Data {
+        var size: sqlite3_int64 = 0
+        guard let bytes = sqlite3_serialize(handle, "main", &size, 0) else {
+            throw SQLiteError(code: SQLITE_NOMEM, message: "could not serialize the database")
+        }
+        defer { sqlite3_free(bytes) }
+        return Data(bytes: bytes, count: Int(size))
+    }
+
+    /// Replaces the database's contents with `data`, the bytes of an SQLite file.
+    /// The connection must be an in-memory database.
+    func deserialize(_ data: Data) throws {
+        guard !data.isEmpty, let buffer = sqlite3_malloc64(sqlite3_uint64(data.count)) else {
+            throw SQLiteError(code: SQLITE_NOMEM, message: "could not allocate the database")
+        }
+        data.withUnsafeBytes { source in
+            buffer.copyMemory(from: source.baseAddress!, byteCount: data.count)
+        }
+        // SQLite takes ownership of the buffer, also when the call fails.
+        let result = sqlite3_deserialize(
+            handle,
+            "main",
+            buffer.assumingMemoryBound(to: UInt8.self),
+            sqlite3_int64(data.count),
+            sqlite3_int64(data.count),
+            UInt32(SQLITE_DESERIALIZE_FREEONCLOSE | SQLITE_DESERIALIZE_RESIZEABLE)
+        )
+        guard result == SQLITE_OK else {
+            throw SQLiteError(code: result, message: lastErrorMessage)
+        }
+        // A deserialized database is not checked until it is read.
+        let check = try query("PRAGMA quick_check")
+        guard check.first?.text("quick_check") == "ok" else {
+            throw SQLiteError(code: SQLITE_CORRUPT, message: "database is corrupt")
+        }
+        try execute("PRAGMA foreign_keys = ON")
+    }
+
     /// Runs `body` inside a transaction, rolling back if it throws.
     func transaction<T>(_ body: () throws -> T) throws -> T {
         try execute("BEGIN IMMEDIATE TRANSACTION")

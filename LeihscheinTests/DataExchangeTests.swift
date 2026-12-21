@@ -5,7 +5,7 @@ import Testing
 struct DataExchangeTests {
     /// A database with two persons, one weapon and a signature.
     private func makeFilledDatabase() throws -> AppDatabase {
-        let database = try AppDatabase(url: nil)
+        let database = try AppDatabase()
         var lender = Person.sample(lastName: "Mustermann")
         lender.wbkNumber = ""
         lender.signaturePNG = Data([0x89, 0x50, 0x4E, 0x47])
@@ -22,7 +22,7 @@ struct DataExchangeTests {
 
     @Test func exportImportRoundTripsAllData() throws {
         let source = try makeFilledDatabase()
-        let target = try AppDatabase(url: nil)
+        let target = try AppDatabase()
 
         let summary = try target.importData(DataExport.decode(from: export(source)))
 
@@ -48,7 +48,7 @@ struct DataExchangeTests {
 
     @Test func missingWeaponsAreAddedToExistingPerson() throws {
         let source = try makeFilledDatabase()
-        let target = try AppDatabase(url: nil)
+        let target = try AppDatabase()
         try target.save(Person.sample(lastName: "Mustermann"))
 
         let summary = try target.importData(DataExport.decode(from: export(source)))
@@ -79,7 +79,7 @@ struct DataExchangeTests {
     }
 
     @Test func storeReportsInvalidFileAsError() throws {
-        let store = PersonStore(database: try AppDatabase(url: nil))
+        let store = PersonStore(database: try AppDatabase())
 
         #expect(store.importData(Data("kein json".utf8)) == nil)
         #expect(store.errorMessage == DataExchangeError.unreadableFile.errorDescription)

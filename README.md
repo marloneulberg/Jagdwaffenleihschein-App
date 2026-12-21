@@ -30,7 +30,7 @@ because the app is meant for German hunters.
 
 - Xcode 26 or newer (developed with Xcode 27.2)
 - macOS 14+ (primary target). The same target also builds for iOS/iPadOS 17+.
-- No third-party dependencies. SQLite and PDFKit ship with the OS.
+- No third-party dependencies. SQLite, CryptoKit, LocalAuthentication and PDFKit ship with the OS.
 
 ## Build and run
 
@@ -48,24 +48,46 @@ iPad, choose a development team under *Signing & Capabilities*.
 
 ## Data storage
 
-All data is stored locally in one SQLite file:
+Since version 2.0.0 the database is encrypted, and the app asks for Touch ID
+(or the Mac password) at every launch before it decrypts it.
 
 ```
-~/Library/Application Support/de.leihschein.Leihschein/Leihschein.sqlite
+~/Library/Application Support/de.leihschein.Leihschein/Leihschein.encrypted
 ```
 
-The file is kept when the app is moved to the Trash. Uninstallers such as
-AppCleaner find it through the bundle identifier and remove it. To back up
-your data, copy this file. The menu item *Ablage → Datenbank im Finder zeigen*
-opens its folder.
+- The SQLite database runs in memory only. After every change it is
+  serialized, encrypted with AES-256-GCM (CryptoKit) and written atomically to
+  the file above. No unencrypted data is written to disk.
+- The random 256-bit key is stored in the login keychain as
+  *Leihschein – Datenbankschlüssel*. The app reads it only after Touch ID or
+  the Mac password was accepted. Because macOS builds are signed ad hoc, the key
+  is not bound to Touch ID by the keychain itself; Touch ID locks the app, and
+  the keychain protects the key with the login password. After installing a new
+  build, macOS may ask once for the keychain password ("Immer erlauben").
+- If the key is lost (keychain deleted, other Mac), the file cannot be
+  decrypted any more. The app then offers to reset the database.
+
+**Backup and moving to another Mac:** use *Ablage → Daten exportieren …*
+(⇧⌘E) and *Ablage → Daten importieren …* (⇧⌘I). The export is a readable,
+**unencrypted** JSON file with all persons, weapons and signatures, so keep it
+somewhere safe. Importing merges: persons that already exist (same name and
+hunting license number) and their known weapons are skipped.
+
+**Upgrading from 1.x:** at the first launch of version 2, the old unencrypted
+`Leihschein.sqlite` is read once, its data is moved into the encrypted database
+and the old file is deleted, without any question to the user. The old file
+is only deleted after the data was saved encrypted. If the migration fails, the
+file stays and the next launch tries again.
+
+The menu item *Ablage → Datenbank im Finder zeigen* opens the folder.
 
 ## Project structure
 
 | Path | Contents |
 | --- | --- |
-| `Leihschein/App` | App entry point |
+| `Leihschein/App` | App entry point, `AppSession` (Touch ID unlock) |
 | `Leihschein/Models` | `Person`, `Weapon` |
-| `Leihschein/Database` | SQLite wrapper, schema and migrations (`AppDatabase`), observable `PersonStore` |
+| `Leihschein/Database` | SQLite wrapper, schema (`AppDatabase`), encryption (`EncryptedFile`, `DatabaseKeyStore`), JSON import/export (`DataExchange`), observable `PersonStore` |
 | `Leihschein/PDF` | `FormTemplate` (download, check and storage of the template), `LoanFormRenderer` (fills it), `FormFieldWriter` (writes the form fields), preview, printing, export |
 | `Leihschein/Views` | SwiftUI screens |
 | `Leihschein/Support` | Signature image processing, date formatting |
