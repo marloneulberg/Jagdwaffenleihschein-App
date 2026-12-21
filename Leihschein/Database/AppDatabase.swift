@@ -186,6 +186,64 @@ nonisolated final class AppDatabase {
         try connection.run("DELETE FROM weapons WHERE id = ?", [.integer(id)])
     }
 
+    // MARK: - Import
+
+    /// Merges an export into the database in a single transaction.
+    ///
+    /// A person counts as already present when first name, last name and hunting license
+    /// number match; their existing data is kept, but weapons missing for them are added.
+    /// A weapon counts as present when its owner already has one with the same serial number
+    /// and manufacturer/model. Importing the same file twice therefore changes nothing.
+    @discardableResult
+    func importData(_ export: DataExport) throws -> ImportSummary {
+        try connection.transaction {
+            var summary = ImportSummary()
+            var persons = try fetchPersons()
+            let weapons = try fetchWeapons()
+
+            for record in export.persons {
+                let incoming = record.person().trimmed()
+                let owner: Person
+                var ownedWeapons: [Weapon]
+                if let existing = persons.first(where: { Self.isSamePerson($0, incoming) }) {
+                    owner = existing
+                    ownedWeapons = weapons.filter { $0.ownerID == existing.id }
+                    summary.existingPersons += 1
+                } else {
+                    owner = try save(incoming)
+                    persons.append(owner)
+                    ownedWeapons = []
+                    summary.addedPersons += 1
+                }
+
+                for weaponRecord in record.weapons {
+                    let weapon = weaponRecord.weapon(ownerID: owner.id).trimmed()
+                    if ownedWeapons.contains(where: { Self.isSameWeapon($0, weapon) }) {
+                        summary.existingWeapons += 1
+                    } else {
+                        ownedWeapons.append(try save(weapon))
+                        summary.addedWeapons += 1
+                    }
+                }
+            }
+            return summary
+        }
+    }
+
+    private static func isSamePerson(_ lhs: Person, _ rhs: Person) -> Bool {
+        matches(lhs.lastName, rhs.lastName)
+            && matches(lhs.firstName, rhs.firstName)
+            && matches(lhs.huntingLicenseNumber, rhs.huntingLicenseNumber)
+    }
+
+    private static func isSameWeapon(_ lhs: Weapon, _ rhs: Weapon) -> Bool {
+        matches(lhs.serialNumber, rhs.serialNumber) && matches(lhs.manufacturerModel, rhs.manufacturerModel)
+    }
+
+    private static func matches(_ lhs: String, _ rhs: String) -> Bool {
+        lhs.trimmed.compare(rhs.trimmed, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
+    }
+
     // MARK: - Row mapping
 
     private static func person(from row: SQLRow) -> Person {

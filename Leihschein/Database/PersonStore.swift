@@ -79,6 +79,26 @@ final class PersonStore {
         }
     }
 
+    // MARK: - Import & export
+
+    /// All persons and weapons as JSON, or nil on failure.
+    func exportData() -> Data? {
+        perform {
+            try DataExport(persons: database.fetchPersons(), weapons: database.fetchWeapons()).encoded()
+        }
+    }
+
+    /// Merges the JSON export into the database and returns what was added, or nil on failure.
+    @discardableResult
+    func importData(_ data: Data) -> ImportSummary? {
+        perform {
+            let summary = try database.importData(DataExport.decode(from: data))
+            persons = try database.fetchPersons()
+            weapons = try database.fetchWeapons()
+            return summary
+        }
+    }
+
     // MARK: - Private
 
     @discardableResult

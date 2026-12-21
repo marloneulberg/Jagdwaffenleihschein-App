@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Main window: person list in the sidebar, person details on the right.
 struct ContentView: View {
@@ -10,6 +11,9 @@ struct ContentView: View {
     @State private var loanFormRequest: EditorItem<Int64?>?
     @State private var searchText = ""
     @State private var isShowingTemplateSetup = false
+    @State private var exportDocument: DataExportDocument?
+    @State private var isImporting = false
+    @State private var importSummary: ImportSummary?
 
     private var filteredPersons: [Person] {
         let query = searchText.trimmed
@@ -69,6 +73,45 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: .showTemplateSetup)) { _ in
             isShowingTemplateSetup = true
         }
+        .onReceive(NotificationCenter.default.publisher(for: .exportData)) { _ in
+            startExport()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .importData)) { _ in
+            isImporting = true
+        }
+        .fileExporter(
+            isPresented: Binding(
+                get: { exportDocument != nil },
+                set: { if !$0 { exportDocument = nil } }
+            ),
+            document: exportDocument,
+            contentType: .json,
+            defaultFilename: DataExport.suggestedFileName()
+        ) { result in
+            if case .failure(let error) = result {
+                store.errorMessage = error.localizedDescription
+            }
+        }
+        .fileImporter(isPresented: $isImporting, allowedContentTypes: [.json]) { result in
+            switch result {
+            case .success(let url):
+                importData(from: url)
+            case .failure(let error):
+                store.errorMessage = error.localizedDescription
+            }
+        }
+        .alert(
+            "Import abgeschlossen",
+            isPresented: Binding(
+                get: { importSummary != nil },
+                set: { if !$0 { importSummary = nil } }
+            ),
+            presenting: importSummary
+        ) { _ in
+            Button("OK") {}
+        } message: { summary in
+            Text(summary.message)
+        }
         .sheet(item: $newPerson) { item in
             PersonFormView(person: item.value) { saved in
                 selectedPersonID = saved.id
@@ -108,6 +151,25 @@ struct ContentView: View {
             isShowingTemplateSetup = true
         } else {
             loanFormRequest = EditorItem(value: lenderID)
+        }
+    }
+
+    private func startExport() {
+        if let data = store.exportData() {
+            exportDocument = DataExportDocument(data: data)
+        }
+    }
+
+    private func importData(from url: URL) {
+        let isScoped = url.startAccessingSecurityScopedResource()
+        defer { if isScoped { url.stopAccessingSecurityScopedResource() } }
+        do {
+            let data = try Data(contentsOf: url)
+            if let summary = store.importData(data) {
+                importSummary = summary
+            }
+        } catch {
+            store.errorMessage = error.localizedDescription
         }
     }
 
@@ -158,6 +220,16 @@ struct ContentView: View {
             ToolbarItem(placement: .secondaryAction) {
                 Button("Formularvorlage …", systemImage: "doc.text") {
                     isShowingTemplateSetup = true
+                }
+            }
+            ToolbarItem(placement: .secondaryAction) {
+                Button("Daten importieren …", systemImage: "square.and.arrow.down") {
+                    isImporting = true
+                }
+            }
+            ToolbarItem(placement: .secondaryAction) {
+                Button("Daten exportieren …", systemImage: "square.and.arrow.up") {
+                    startExport()
                 }
             }
             #endif

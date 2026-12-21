@@ -17,7 +17,16 @@ struct LeihscheinApp: App {
         }
         .defaultSize(width: 1000, height: 720)
         .commands {
-            CommandGroup(after: .importExport) {
+            CommandGroup(replacing: .importExport) {
+                Button("Daten importieren …") {
+                    NotificationCenter.default.post(name: .importData, object: nil)
+                }
+                .keyboardShortcut("i", modifiers: [.command, .shift])
+                Button("Daten exportieren …") {
+                    NotificationCenter.default.post(name: .exportData, object: nil)
+                }
+                .keyboardShortcut("e", modifiers: [.command, .shift])
+                Divider()
                 Button("Formularvorlage …") {
                     NotificationCenter.default.post(name: .showTemplateSetup, object: nil)
                 }
